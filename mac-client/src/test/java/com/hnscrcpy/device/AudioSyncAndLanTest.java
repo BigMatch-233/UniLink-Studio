@@ -36,15 +36,15 @@ class AudioSyncAndLanTest {
         HdcClient hdc = new HdcClient(Path.of("/opt/hdc"), (cmd, timeout) -> {
             String joined = String.join(" ", cmd);
             executed.add(joined);
-            if (joined.contains("bm dump -n com.harmonyremote.audiocapture")) {
-                return new ProcessRunner.Result(0, "{\"bundleName\":\"com.harmonyremote.audiocapture\"}", "", false, 5);
+            if (joined.contains("bm dump -n com.unilink.companion")) {
+                return new ProcessRunner.Result(0, "{\"bundleName\":\"com.unilink.companion\"}", "", false, 5);
             }
-            if (joined.contains(" rport tcp:9960 tcp:")) {
+            if (joined.contains(" rport tcp:19960 tcp:")) {
                 String last = cmd.get(cmd.size() - 1);
                 capturedLocalPort.set(Integer.parseInt(last.substring("tcp:".length())));
                 return new ProcessRunner.Result(0, "Forwardport result:OK\n", "", false, 5);
             }
-            if (joined.contains("--pb start true")) {
+            if (joined.contains("--ps unilinkAction startAudio")) {
                 startedAbility.countDown();
                 return new ProcessRunner.Result(0, "start ability successfully.\n", "", false, 5);
             }
@@ -85,12 +85,11 @@ class AudioSyncAndLanTest {
             int localPort = capturedLocalPort.get();
             assertThat(localPort).isPositive();
 
-            // 模拟鸿蒙手机 C++ ConnectLoop 连入 rport 隧道推流
+            // 模拟鸿蒙手机 UniLink C++ 引擎连入 rport 隧道按 ULKA v1 推流
             try (Socket phoneClient = new Socket("127.0.0.1", localPort)) {
                 AudioStreamProtocol.writeHeader(phoneClient.getOutputStream(),
                         new AudioStreamProtocol.AudioMeta(48000, 2, 16));
-                int langAck = phoneClient.getInputStream().read();
-                assertThat(langAck).isEqualTo(AudioStreamProtocol.LANG_ZH_CN);
+                assertThat(AudioStreamProtocol.readAck(phoneClient.getInputStream())).isTrue();
 
                 byte[] frame = new byte[]{0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0x01};
                 AudioStreamProtocol.writeFrame(phoneClient.getOutputStream(), frame, 0, frame.length);
@@ -101,7 +100,7 @@ class AudioSyncAndLanTest {
         }
 
         assertThat(playedPcm.toByteArray()).containsExactly(0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0x01);
-        assertThat(executed).anyMatch(c -> c.contains("--pi restoreVolume 6"));
+        assertThat(executed).anyMatch(c -> c.contains("--ps unilinkAction restoreVolume --pi volumeLevel 6"));
     }
 
     @Test

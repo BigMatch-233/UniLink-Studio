@@ -1,9 +1,9 @@
 {
   "app": {
-    "bundleName": "com.bg.harmony.audiocapture",
-    "vendor": "HarmonyRemote",
-    "versionCode": 1000010,
-    "versionName": "1.0.10",
+    "bundleName": "com.unilink.companion",
+    "vendor": "UniLink",
+    "versionCode": 2000000,
+    "versionName": "2.0.0",
     "icon": "$media:app_icon",
     "label": "$string:app_name"
   }

@@ -1,4 +1,5 @@
-export const startCapture: () => number;
-export const stopCapture: () => void;
-export const registerOnCaptureStarted: (cb: () => void) => void;
-export const registerOnLanguage: (cb: (lang: number) => void) => void;
+export const startStream: (port?: number) => boolean;
+export const stopStream: () => void;
+export const isStreaming: () => boolean;
+export const onCaptureConsent: (cb: () => void) => void;
+export const onStreamClosed: (cb: () => void) => void;

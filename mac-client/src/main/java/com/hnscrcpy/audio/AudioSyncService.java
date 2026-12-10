@@ -25,11 +25,11 @@ import java.util.function.Supplier;
  * <p>完整闭环：
  * <ol>
  *   <li>检测（并在配置了签名 .hap 时自动安装）手机端内录组件</li>
- *   <li>建立 {@code hdc -t <sn> rport tcp:9960 tcp:<localPort>} 反向隧道</li>
- *   <li>通过 {@code aa start -a EntryAbility -b <bundle> --pb start true} 拉起手机内录服务
+ *   <li>建立 {@code hdc -t <sn> rport tcp:19960 tcp:<localPort>} 反向隧道</li>
+ *   <li>通过 {@code aa start -a EntryAbility -b <bundle> --ps unilinkAction startAudio --pi audioPort 19960} 拉起 UniLink 伴侣内录引擎
  *       （用户在投屏画面点击「允许」后手机自动将媒体音量置 0 静音，同时内录满音量数字流发往电脑）</li>
- *   <li>接收 16B 元数据头 + S16LE PCM 帧，通过低延迟 CoreAudio 实时播放，含积压自动追帧防音画脱节</li>
- *   <li>关闭时调用 {@code --pi restoreVolume <n>} 自动恢复手机原音量并无残留退出后台任务</li>
+ *   <li>接收 ULKA v1 20B 握手头 + 带类型标签的 S16LE PCM 帧，低延迟实时播放，含积压自动追帧防音画脱节</li>
+ *   <li>关闭时调用 {@code --ps unilinkAction restoreVolume --pi volumeLevel <n>} 自动恢复手机原音量并无残留退出后台任务</li>
  * </ol>
  */
 public final class AudioSyncService implements AutoCloseable {
@@ -114,7 +114,7 @@ public final class AudioSyncService implements AutoCloseable {
         t.start();
     }
 
-    /** 无线重连成功后重新补建 rport 9960 隧道（手机侧 C++ 每 500ms 自动重连，隧道通了即可无感恢复声音）。 */
+    /** 无线重连成功后重新补建 rport 19960 隧道（手机侧 C++ 引擎自动重连，隧道通了即可无感恢复声音）。 */
     public void rebindTunnelIfNeeded() {
         int port;
         synchronized (cleanupStateLock) {
@@ -128,7 +128,8 @@ public final class AudioSyncService implements AutoCloseable {
                 return;
             }
             boolean ok = hdc.rport(serial, PHONE_REMOTE_NODE, "tcp:" + port);
-            log.info("rebound audio rport 9960 -> tcp:{} after wireless reconnect: ok={}", port, ok);
+            log.info("rebound audio rport {} -> tcp:{} after wireless reconnect: ok={}",
+                    AudioStreamProtocol.PHONE_AUDIO_PORT, port, ok);
         }, "audio-rebind-" + serial);
         rebind.setDaemon(true);
         rebind.start();
@@ -154,18 +155,20 @@ public final class AudioSyncService implements AutoCloseable {
                 this.localPort = ss.getLocalPort();
             }
 
-            // 清理可能残留的旧 9960 反向转发再注册新规则
+            // 清理可能残留的旧反向转发再注册新规则
             hdc.rportRemove(serial, PHONE_REMOTE_NODE, null);
             String localNode = "tcp:" + localPort;
             if (!hdc.rport(serial, PHONE_REMOTE_NODE, localNode)) {
-                notifyStatus("音频端口转发 (rport 9960) 建立失败");
+                notifyStatus("音频端口转发 (rport " + AudioStreamProtocol.PHONE_AUDIO_PORT + ") 建立失败");
                 stopInternal(false);
                 return;
             }
 
-            notifyStatus("正在拉起手机传声服务，请在投屏画面点击「允许」授权…");
+            notifyStatus("正在拉起 UniLink 伴侣传声服务，请在投屏画面点击「允许」授权…");
             String startOut = hdc.shell(serial,
-                    "aa start -a EntryAbility -b " + bundle + " --pb start true", 12);
+                    "aa start -a EntryAbility -b " + bundle
+                            + " --ps unilinkAction startAudio --pi audioPort "
+                            + AudioStreamProtocol.PHONE_AUDIO_PORT, 12);
             log.info("aa start audio capture ({}): {}", bundle, startOut);
             if (startOut.toLowerCase().contains("error:") || startOut.contains("failed to start")) {
                 notifyStatus("拉起手机音频组件失败: " + startOut);
@@ -267,7 +270,7 @@ public final class AudioSyncService implements AutoCloseable {
                 OutputStream out = s.getOutputStream();
 
                 AudioStreamProtocol.AudioMeta meta = AudioStreamProtocol.readHeader(in);
-                AudioStreamProtocol.sendLanguageAck(out, AudioStreamProtocol.LANG_ZH_CN);
+                AudioStreamProtocol.sendAck(out);
                 player.open(meta);
 
                 streaming.set(true);
@@ -379,7 +382,7 @@ public final class AudioSyncService implements AutoCloseable {
             try {
                 int targetVol = config.restoreVolume();
                 hdc.shell(serial, "aa start -a EntryAbility -b " + bundle
-                        + " --pi restoreVolume " + targetVol, 3);
+                        + " --ps unilinkAction restoreVolume --pi volumeLevel " + targetVol, 3);
                 log.info("restored phone media volume to {} via {}", targetVol, bundle);
             } catch (RuntimeException e) {
                 log.debug("restore phone volume failed: {}", e.toString());

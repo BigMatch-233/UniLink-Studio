@@ -88,7 +88,7 @@ UniLink-Studio/
 │   ├── src/main/native/macos/  # macOS 原生 Objective-C 媒体中心 / Dock / 状态栏桥接
 │   └── src/test/java/          # 188+ 跨平台自动化单元测试
 ├── android-icon-helper/        # Android 免安装微型 DEX 助手源码（图标、相册缩略图、剪贴板中文粘贴）
-├── phone-audio-hap/            # 鸿蒙手机端伴侣 App（系统内录音频流 + 无线文件桥，BSL-1.1 单独授权）
+├── phone-audio-hap/            # 鸿蒙手机端伴侣 App（自研 ULKA v1 系统内录音频引擎 + 无线文件桥，Apache-2.0）
 ├── .github/workflows/          # GitHub Actions Windows x64 自动测试与打包流水线
 ├── LICENSE                     # Apache License 2.0 主许可证
 ├── NOTICE                      # 上游项目版权与归属声明
@@ -103,7 +103,6 @@ UniLink-Studio/
 
 - **[taxiao213/hnscrcpy](https://github.com/taxiao213/hnscrcpy)**（Apache-2.0）— 本项目桌面端基于 `hnscrcpy` 的鸿蒙投屏、H.264 解码与输入转发核心深度演进而来。
 - **[Genymobile/scrcpy](https://github.com/Genymobile/scrcpy)**（Apache-2.0）— 感谢 Romain Vimont 与 Genymobile 团队打造的 `scrcpy-server v3.1`，为本项目提供强大的 Android 无线投屏、音频转发与独立虚拟屏应用多开能力。
-- **[obeiipcom/jmScrcpy](https://github.com/obeiipcom/jmScrcpy)**（BSL-1.1 非商用）— 感谢建木手机投屏项目开源的鸿蒙系统内录音频采集组件，`phone-audio-hap/` 基于其源码演进并继续严格遵守其 BSL-1.1 非商用许可。
 - **[CzJam/gjgjxweb](https://github.com/CzJam/gjgjxweb)** — 玩机实验室 2.0（Geek Lab）的功能模块组织与交互设计灵感参考。
 - **[Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools)**（Apache-2.0）、**[Bytedeco JavaCPP & FFmpeg 7.1](https://github.com/bytedeco/javacpp-presets)**（LGPL-3.0）、**[OpenJFX](https://openjfx.io/)**（GPLv2+CE）、**[SLF4J](https://www.slf4j.org/)**（MIT）与 **[Logback](https://logback.qos.ch/)**（EPL-1.0）。
 - **[Model Context Protocol (MCP)](https://modelcontextprotocol.io/)** 与 **Hermes Agent** 社区 — 本地 MCP 网关与零安装手机智能体交互范式灵感来源。
@@ -112,7 +111,6 @@ UniLink-Studio/
 
 ## ⚖️ 开源协议与免责声明
 
-1. **主代码许可**：本项目 `mac-client/` 与 `android-icon-helper/` 自有代码采用 **[Apache License 2.0](LICENSE)** 开源授权。
-2. **鸿蒙伴侣子目录许可**：`phone-audio-hap/` 衍生自 `jmScrcpy Audio Capture`，单独受 **[Business Source License 1.1](phone-audio-hap/LICENSE)** 约束（**允许个人非商业使用、学习研究与教学，禁止未经授权的商业用途**）。
-3. **第三方与闭源组件**：本仓库与发行包中涉及的第三方库（FFmpeg LGPL-3.0、OpenJFX 等）以及华为 `hosScrcpy` / `hdc` 组件均不受本项目 Apache-2.0 覆盖，详见 **[NOTICE](NOTICE)** 与 **[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)**。
-4. **学习研究声明**：本项目仅供个人学习、技术研究与日常效率体验使用，**禁止用于任何商业用途或违反目标设备/应用服务条款的自动化滥用行为**。如有版权或合规问题，请提交 Issue，我们将第一时间核实处理。
+1. **自有源码统一许可**：本项目全部自有源码（`mac-client/`、`android-icon-helper/` 及自研鸿蒙伴侣 `phone-audio-hap/`）均采用 **[Apache License 2.0](LICENSE)** 开源授权。
+2. **第三方与闭源组件**：本仓库与发行包中涉及的第三方库（FFmpeg LGPL-3.0、OpenJFX 等）以及华为 `hosScrcpy` / `hdc` 组件均不受本项目 Apache-2.0 覆盖，详见 **[NOTICE](NOTICE)** 与 **[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)**。
+3. **学习研究声明**：本项目仅供个人学习、技术研究与日常效率体验使用，**禁止用于任何商业用途或违反目标设备/应用服务条款的自动化滥用行为**。如有版权或合规问题，请提交 Issue，我们将第一时间核实处理。

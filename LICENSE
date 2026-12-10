@@ -192,9 +192,9 @@
    See the License for the specific language governing permissions and
    limitations under the License.
 
-   NOTE ON SUBDIRECTORIES & THIRD-PARTY COMPONENTS:
-   - `phone-audio-hap/` is derived from jmScrcpy Audio Capture and is
-     separately licensed under Business Source License 1.1 (non-commercial).
-     See `phone-audio-hap/LICENSE` for exact terms.
+   NOTE ON THIRD-PARTY COMPONENTS:
+   - All original source code in this repository (`mac-client/`,
+     `android-icon-helper/`, and `phone-audio-hap/`) is licensed under
+     Apache License, Version 2.0.
    - Bundled third-party libraries and proprietary binaries are governed by
      their respective licenses. See `NOTICE` and `THIRD-PARTY-NOTICES.md`.

@@ -15,7 +15,7 @@ import java.util.Properties;
  */
 public final class AppConfig {
 
-    public static final String DEFAULT_AUDIO_BUNDLE = "com.harmonyremote.audiocapture";
+    public static final String DEFAULT_AUDIO_BUNDLE = "com.unilink.companion";
 
     private static final Logger log = LoggerFactory.getLogger(AppConfig.class);
 

@@ -152,7 +152,7 @@ public class HdcClient {
 
     /**
      * 建立反向端口转发：hdc -t &lt;sn&gt; rport &lt;remoteNode&gt; &lt;localNode&gt;。
-     * 手机端主动连接 127.0.0.1:9960 时流量经 hdc 隧道直达本机 ServerSocket。
+     * 手机端主动连接 127.0.0.1:19960 时流量经 hdc 隧道直达本机 ServerSocket。
      */
     public boolean rport(String sn, String remoteNode, String localNode) {
         ProcessRunner.Result r = runner.run(
@@ -218,9 +218,9 @@ public class HdcClient {
                 && !out.toLowerCase().contains("not found");
     }
 
-    /** 自动探测设备上已安装的音频内录配套组件包名（兼容自定义签名包名与默认包名）。 */
+    /** 自动探测设备上已安装的 UniLink 伴侣组件包名（兼容自定义签名包名与默认包名）。 */
     public Optional<String> discoverAudioCaptureBundle(String sn) {
-        for (String known : List.of("com.harmonyremote.audiocapture", "com.hokit_jm.capture")) {
+        for (String known : List.of("com.unilink.companion", "com.harmonyremote.audiocapture")) {
             if (isBundleInstalled(sn, known)) {
                 return Optional.of(known);
             }
@@ -228,7 +228,7 @@ public class HdcClient {
         String all = shell(sn, "bm dump -a", 12);
         for (String line : all.split("\n")) {
             String pkg = line.trim().replaceAll("[,\"\\s]", "");
-            if (pkg.endsWith(".audiocapture") || pkg.endsWith(".jmscrcpy.capture")) {
+            if (pkg.endsWith(".unilink.companion") || pkg.endsWith(".companion") || pkg.endsWith(".audiocapture")) {
                 if (isBundleInstalled(sn, pkg)) {
                     return Optional.of(pkg);
                 }

@@ -3,8 +3,7 @@
 本文件列出 **UniLink Studio** 源码仓库与发行包中包含或引用的全部第三方组件及其各自许可条款。
 
 > **核心说明**：
-> - 本项目 `mac-client/` 与 `android-icon-helper/` 自有代码以 **[Apache License 2.0](LICENSE)** 开源授权；
-> - 本项目 `phone-audio-hap/` 子目录衍生自 `jmScrcpy Audio Capture`，单独遵循 **[Business Source License 1.1（非商用）](phone-audio-hap/LICENSE)**；
+> - 本项目全部自有源码（`mac-client/`、`android-icon-helper/` 及自研鸿蒙伴侣 `phone-audio-hap/`）均以 **[Apache License 2.0](LICENSE)** 开源授权；
 > - 下述第三方组件的许可条款独立于本项目主许可，以其各自上游许可为准。
 
 ---
@@ -16,22 +15,11 @@
 | **[hnscrcpy](https://github.com/taxiao213/hnscrcpy)** | Copyright 2026 taxiao | Apache-2.0 | 桌面客户端基础框架、鸿蒙 NEXT 投屏流解码与输入转发核心 |
 | **[scrcpy (v3.1)](https://github.com/Genymobile/scrcpy)** | Copyright 2018 Genymobile / Romain Vimont | Apache-2.0 | Android 无线投屏、音频转发、剪贴板同步与独立虚拟屏应用多开服务端 (`scrcpy-server-v3.1`) |
 | **[Android Platform-Tools (adb)](https://developer.android.com/tools/releases/platform-tools)** | Google LLC / AOSP | Apache-2.0 | Android 无线配对、mDNS 发现、投屏隧道、文件传输与调试执行 |
-| **[jmScrcpy Audio Capture](https://github.com/obeiipcom/jmScrcpy)** | Copyright 2026 jmScrcpy Project | **BSL-1.1（仅限个人/学习/研究非商业使用）** | `phone-audio-hap/` 鸿蒙手机端系统内录音频采集组件原始代码基础 |
 | **[gjgjxweb](https://github.com/CzJam/gjgjxweb)** | CzJam | 社区致谢 | 玩机实验室 2.0（Geek Lab）模块布局与常用 ADB 调试功能设计参考 |
 
 ---
 
-## 二、鸿蒙手机伴侣模块许可说明（BSL-1.1 非商用）
-
-`phone-audio-hap/` 目录包含基于 **建木手机投屏项目（jmScrcpy Project）** 音频采集组件的衍生修改（新增动态包名读取、实时媒体音量查询/调节与无线文件传输桥接），受 **[Business Source License 1.1](phone-audio-hap/LICENSE)** 约束：
-
-- **允许**：个人非商业使用、研究/学习/教学用途、组织内部非商业测试与评估；
-- **禁止**：未经上游权利人书面许可，不得将其用于任何形式的商业产品集成、收费分发或商业服务；
-- 商业授权请联系上游权利人（见 `phone-audio-hap/LICENSE`）。
-
----
-
-## 三、华为闭源组件声明（不属于 Apache-2.0 授权范围）
+## 二、华为闭源组件声明（不属于 Apache-2.0 授权范围）
 
 以下组件版权归 **华为技术有限公司（Huawei Technologies Co., Ltd.）** 所有，并未获得华为官方的再分发授权：
 
@@ -53,7 +41,7 @@
 
 ---
 
-## 四、FFmpeg（LGPL-3.0）
+## 三、FFmpeg（LGPL-3.0）
 
 发行包通过 Bytedeco 引入 **FFmpeg 7.1** 动态共享库（`--enable-shared --enable-version3`，未启用 GPL 组件），以 **GNU Lesser General Public License v3.0（LGPL-3.0）** 授权：
 
@@ -63,7 +51,7 @@
 
 ---
 
-## 五、Maven 运行时与构建依赖
+## 四、Maven 运行时与构建依赖
 
 | 组件 | 版本 | 许可证 |
 |------|------|--------|

@@ -35,22 +35,31 @@ class AudioStreamProtocolTest {
     }
 
     @Test
-    @DisplayName("invalid magic number throws IOException")
+    @DisplayName("invalid magic number or unsupported version throws IOException")
     void header_rejectsInvalidMagic() {
-        ByteBuffer bb = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN);
-        bb.putInt(12345).putInt(48000).putInt(2).putInt(16);
+        ByteBuffer bb = ByteBuffer.allocate(AudioStreamProtocol.METADATA_SIZE).order(ByteOrder.BIG_ENDIAN);
+        bb.putInt(0x12345678).putShort((short) 1).putShort((short) 0).putInt(48000).putInt(2).putInt(16);
         assertThatThrownBy(() -> AudioStreamProtocol.readHeader(new ByteArrayInputStream(bb.array())))
                 .isInstanceOf(IOException.class)
                 .hasMessageContaining("魔数");
+
+        ByteBuffer badVer = ByteBuffer.allocate(AudioStreamProtocol.METADATA_SIZE).order(ByteOrder.BIG_ENDIAN);
+        badVer.putInt(AudioStreamProtocol.MAGIC_NUMBER).putShort((short) 99).putShort((short) 0)
+                .putInt(48000).putInt(2).putInt(16);
+        assertThatThrownBy(() -> AudioStreamProtocol.readHeader(new ByteArrayInputStream(badVer.array())))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("版本");
     }
 
     @Test
-    @DisplayName("PCM frame write/read round-trips and returns -1 on clean EOF")
+    @DisplayName("PCM frame write/read skips heartbeats, round-trips payloads, and returns -1 on clean EOF")
     void frame_roundTripsAndEof() throws Exception {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         byte[] sample1 = new byte[]{1, 2, 3, 4, 5, 6, 7, 8};
         byte[] sample2 = new byte[]{10, 20, 30, 40};
+        AudioStreamProtocol.writeHeartbeat(out);
         AudioStreamProtocol.writeFrame(out, sample1, 0, sample1.length);
+        AudioStreamProtocol.writeHeartbeat(out);
         AudioStreamProtocol.writeFrame(out, sample2, 0, sample2.length);
 
         ByteArrayInputStream in = new ByteArrayInputStream(out.toByteArray());

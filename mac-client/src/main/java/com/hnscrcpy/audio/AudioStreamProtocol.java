@@ -8,22 +8,27 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
 /**
- * 鸿蒙手机端音频内录推流协议解析器（兼容 jmScrcpy OH_AVScreenCapture TCP 9960 协议）。
+ * UniLink 原生鸿蒙音频内录推流协议（ULKA v1）解析器。
  *
- * <p>协议格式：
+ * <p>协议格式（网络字节序 Big-Endian）：
  * <ol>
- *   <li>手机端连接建立后先发送 16 字节元数据头（小端 uint32 × 4）：
- *       {@code [magic, sampleRate, channelCount, bitDepth]}</li>
- *   <li>电脑端收到元数据后回写 1 字节语言码（0=zh_CN）</li>
- *   <li>随后持续传输帧：{@code [frameLen: uint32_le][PCM S16LE bytes]}</li>
+ *   <li>手机伴侣连接建立后先发送 20 字节握手头：
+ *       {@code [magic="ULKA":u32][version=1:u16][flags=0:u16][sampleRate:u32][channels:u32][bitDepth:u32]}</li>
+ *   <li>桌面端校验后回写 4 字节确认包：{@code ['O','K',0x00,0x01]}</li>
+ *   <li>随后持续传输带类型标签的数据包：{@code [packetType:u8][payloadLen:u32_be][payload]}
+ *       （{@code 0x01}=PCM S16LE 音频帧，{@code 0x02}=心跳包）</li>
  * </ol>
  */
 public final class AudioStreamProtocol {
 
-    public static final int PHONE_AUDIO_PORT = 9960;
-    public static final int MAGIC_NUMBER = 1381258049;
-    public static final int METADATA_SIZE = 16;
-    public static final byte LANG_ZH_CN = 0;
+    public static final int PHONE_AUDIO_PORT = 19960;
+    public static final int MAGIC_NUMBER = 0x554C4B41; // "ULKA"
+    public static final int PROTOCOL_VERSION = 1;
+    public static final int FLAGS_PCM_S16LE = 0;
+    public static final int METADATA_SIZE = 20;
+    public static final byte[] ACK_BYTES = new byte[]{'O', 'K', 0x00, 0x01};
+    public static final byte PACKET_PCM = 0x01;
+    public static final byte PACKET_HEARTBEAT = 0x02;
     public static final int MAX_FRAME_BYTES = 512 * 1024;
 
     public record AudioMeta(int sampleRate, int channels, int bitDepth) {
@@ -42,11 +47,17 @@ public final class AudioStreamProtocol {
     public static AudioMeta readHeader(InputStream in) throws IOException {
         byte[] raw = new byte[METADATA_SIZE];
         readFully(in, raw, 0, METADATA_SIZE);
-        ByteBuffer bb = ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer bb = ByteBuffer.wrap(raw).order(ByteOrder.BIG_ENDIAN);
         int magic = bb.getInt();
         if (magic != MAGIC_NUMBER) {
-            throw new IOException("音频流魔数不匹配: expected=" + MAGIC_NUMBER + ", actual=" + magic);
+            throw new IOException(String.format(
+                    "UniLink 音频流魔数不匹配: expected=0x%08X, actual=0x%08X", MAGIC_NUMBER, magic));
         }
+        int version = Short.toUnsignedInt(bb.getShort());
+        if (version != PROTOCOL_VERSION) {
+            throw new IOException("不支持的 UniLink 音频协议版本: " + version);
+        }
+        bb.getShort(); // flags (reserved)
         int sampleRate = bb.getInt();
         int channels = bb.getInt();
         int bitDepth = bb.getInt();
@@ -63,8 +74,10 @@ public final class AudioStreamProtocol {
     }
 
     public static void writeHeader(OutputStream out, AudioMeta meta) throws IOException {
-        ByteBuffer bb = ByteBuffer.allocate(METADATA_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer bb = ByteBuffer.allocate(METADATA_SIZE).order(ByteOrder.BIG_ENDIAN);
         bb.putInt(MAGIC_NUMBER);
+        bb.putShort((short) PROTOCOL_VERSION);
+        bb.putShort((short) FLAGS_PCM_S16LE);
         bb.putInt(meta.sampleRate());
         bb.putInt(meta.channels());
         bb.putInt(meta.bitDepth());
@@ -72,41 +85,74 @@ public final class AudioStreamProtocol {
         out.flush();
     }
 
-    public static void sendLanguageAck(OutputStream out, byte langCode) throws IOException {
-        out.write(new byte[]{langCode});
+    public static void sendAck(OutputStream out) throws IOException {
+        out.write(ACK_BYTES);
         out.flush();
+    }
+
+    public static boolean readAck(InputStream in) throws IOException {
+        byte[] ack = new byte[ACK_BYTES.length];
+        readFully(in, ack, 0, ack.length);
+        return java.util.Arrays.equals(ack, ACK_BYTES);
     }
 
     /**
      * 读取下一帧 PCM 数据，写入 {@code bufferHolder[0]}（容量不足时自动扩容），返回实际字节数。
-     * 对端正常关闭时返回 -1。
+     * 自动忽略心跳包；对端正常关闭时返回 -1。
      */
     public static int readFrame(InputStream in, byte[][] bufferHolder) throws IOException {
         byte[] lenBytes = new byte[4];
-        int first = in.read();
-        if (first < 0) {
-            return -1;
+        while (true) {
+            int type = in.read();
+            if (type < 0) {
+                return -1;
+            }
+            readFully(in, lenBytes, 0, 4);
+            int payloadLen = ByteBuffer.wrap(lenBytes).order(ByteOrder.BIG_ENDIAN).getInt();
+            if (payloadLen < 0 || payloadLen > MAX_FRAME_BYTES) {
+                throw new IOException("非法的 UniLink 音频帧长度: " + payloadLen);
+            }
+            if (type == PACKET_HEARTBEAT) {
+                if (payloadLen > 0) {
+                    byte[] discard = new byte[payloadLen];
+                    readFully(in, discard, 0, payloadLen);
+                }
+                continue;
+            }
+            if (type != PACKET_PCM) {
+                if (payloadLen > 0) {
+                    byte[] discard = new byte[payloadLen];
+                    readFully(in, discard, 0, payloadLen);
+                }
+                continue;
+            }
+            if (payloadLen == 0) {
+                continue;
+            }
+            byte[] buf = bufferHolder[0];
+            if (buf == null || buf.length < payloadLen) {
+                buf = new byte[Math.max(payloadLen, 16 * 1024)];
+                bufferHolder[0] = buf;
+            }
+            readFully(in, buf, 0, payloadLen);
+            return payloadLen;
         }
-        lenBytes[0] = (byte) first;
-        readFully(in, lenBytes, 1, 3);
-        int frameLen = ByteBuffer.wrap(lenBytes).order(ByteOrder.LITTLE_ENDIAN).getInt();
-        if (frameLen <= 0 || frameLen > MAX_FRAME_BYTES) {
-            throw new IOException("非法的 PCM 帧长度: " + frameLen);
-        }
-        byte[] buf = bufferHolder[0];
-        if (buf == null || buf.length < frameLen) {
-            buf = new byte[Math.max(frameLen, 16 * 1024)];
-            bufferHolder[0] = buf;
-        }
-        readFully(in, buf, 0, frameLen);
-        return frameLen;
     }
 
     public static void writeFrame(OutputStream out, byte[] pcm, int offset, int len) throws IOException {
-        ByteBuffer hdr = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer hdr = ByteBuffer.allocate(5).order(ByteOrder.BIG_ENDIAN);
+        hdr.put(PACKET_PCM);
         hdr.putInt(len);
         out.write(hdr.array());
         out.write(pcm, offset, len);
+        out.flush();
+    }
+
+    public static void writeHeartbeat(OutputStream out) throws IOException {
+        ByteBuffer hdr = ByteBuffer.allocate(5).order(ByteOrder.BIG_ENDIAN);
+        hdr.put(PACKET_HEARTBEAT);
+        hdr.putInt(0);
+        out.write(hdr.array());
         out.flush();
     }
 

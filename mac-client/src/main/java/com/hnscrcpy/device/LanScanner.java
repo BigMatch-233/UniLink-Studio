@@ -325,7 +325,7 @@ public final class LanScanner {
         List<Integer> openPorts = findOpenTcpPorts(host, ports, CONNECT_TIMEOUT_MS);
         log.info("android host {} open candidate ports: {}", host, openPorts);
         for (int port : openPorts) {
-            if (port == 8012 || port == 9960 || port == 9961) {
+            if (port == 8012 || port == 19960 || port == 9961) {
                 continue;
             }
             String addr = host + ":" + port;
@@ -345,7 +345,7 @@ public final class LanScanner {
         List<Integer> openPorts = findOpenTcpPorts(host, ports, CONNECT_TIMEOUT_MS);
         log.info("dual host {} open candidate ports: {}", host, openPorts);
         for (int port : openPorts) {
-            if (port == 8012 || port == 9960 || port == 9961) {
+            if (port == 8012 || port == 19960 || port == 9961) {
                 continue;
             }
             String addr = host + ":" + port;
@@ -375,8 +375,8 @@ public final class LanScanner {
         List<Integer> openPorts = findOpenTcpPorts(host, ports, CONNECT_TIMEOUT_MS);
         log.info("host {} open candidate ports: {}", host, openPorts);
         for (int port : openPorts) {
-            // 排除手机上常见的非 hdc 端口（如 8012 uitest, 9960 audio, 9961 file hub）
-            if (port == 8012 || port == 9960 || port == 9961) {
+            // 排除手机上常见的非 hdc 端口（如 8012 uitest, 19960 UniLink audio, 9961 file hub）
+            if (port == 8012 || port == 19960 || port == 9961) {
                 continue;
             }
             String addr = host + ":" + port;
