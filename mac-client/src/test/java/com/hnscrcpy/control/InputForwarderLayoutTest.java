@@ -45,7 +45,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class InputForwarderLayoutTest {
 
-    @TempDir
+    // HosScrcpyBridge.SHARED_LOADERS intentionally keeps the jar URLClassLoader open; avoid Windows file-lock failure on teardown
+    @TempDir(cleanup = org.junit.jupiter.api.io.CleanupMode.NEVER)
     static Path dir;
     private static HosScrcpyBridge bridge;
     private static ExecutorService controlExecutor;

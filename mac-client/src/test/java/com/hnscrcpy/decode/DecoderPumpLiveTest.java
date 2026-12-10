@@ -30,10 +30,11 @@ class DecoderPumpLiveTest {
         DecoderPump pump = new DecoderPump();
         pump.start();
         try {
-            // 按泵的消费节奏投喂，避免触发丢帧（突发灌入会按设计丢最旧）
-            for (byte[] au : units) {
-                pump.onH264Frame(au);
-                Thread.sleep(30);
+            // 按泵的消费节奏投喂，避免触发丢帧（突发灌入会按设计丢最旧）；
+            // 首包（SPS/PPS）后给足时间完成 FFmpeg 解码器懒初始化，避免 Windows CI 冷启动把 IDR 挤出有界队列
+            for (int i = 0; i < units.size(); i++) {
+                pump.onH264Frame(units.get(i));
+                Thread.sleep(i == 0 ? 1000 : 50);
             }
             long deadline = System.currentTimeMillis() + 15000;
             while (pump.decodedCount() < units.size() - 4 && System.currentTimeMillis() < deadline) {

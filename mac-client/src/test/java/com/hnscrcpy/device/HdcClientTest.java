@@ -54,8 +54,9 @@ class HdcClientTest {
         HdcClient hdc = new HdcClient(Path.of("/opt/hdc"), runner);
         String out = hdc.shell("SN1", "uinput -K -d 1 -u 1");
         assertThat(out).isEqualTo("ok");
+        String hdcBin = Path.of("/opt/hdc").toString();
         assertThat(runner.commands.get(0)).containsExactly(
-                "/opt/hdc", "-t", "SN1", "shell", "uinput -K -d 1 -u 1");
+                hdcBin, "-t", "SN1", "shell", "uinput -K -d 1 -u 1");
     }
 
     @Test
@@ -63,12 +64,13 @@ class HdcClientTest {
     void fport_buildsCommand() {
         Scripted runner = new Scripted();
         HdcClient hdc = new HdcClient(Path.of("/opt/hdc"), runner);
+        String hdcBin = Path.of("/opt/hdc").toString();
         assertThat(hdc.fport("SN1", 5000, "localabstract:scrcpy_grpc_socket")).isTrue();
         assertThat(runner.commands.get(0)).containsExactly(
-                "/opt/hdc", "-t", "SN1", "fport", "tcp:5000", "localabstract:scrcpy_grpc_socket");
+                hdcBin, "-t", "SN1", "fport", "tcp:5000", "localabstract:scrcpy_grpc_socket");
         assertThat(hdc.fportRemove("SN1", 5000)).isTrue();
         assertThat(runner.commands.get(1)).containsExactly(
-                "/opt/hdc", "-t", "SN1", "fport", "rm", "tcp:5000");
+                hdcBin, "-t", "SN1", "fport", "rm", "tcp:5000");
     }
 
     @Test
@@ -76,9 +78,11 @@ class HdcClientTest {
     void fileSend_buildsCommand() {
         Scripted runner = new Scripted();
         HdcClient hdc = new HdcClient(Path.of("/opt/hdc"), runner);
+        String hdcBin = Path.of("/opt/hdc").toString();
+        String localSo = Path.of("/tmp/a.so").toString();
         assertThat(hdc.fileSend("SN1", Path.of("/tmp/a.so"), "/data/local/tmp/a.so")).isTrue();
         assertThat(runner.commands.get(0)).containsExactly(
-                "/opt/hdc", "-t", "SN1", "file", "send", "/tmp/a.so", "/data/local/tmp/a.so");
+                hdcBin, "-t", "SN1", "file", "send", localSo, "/data/local/tmp/a.so");
     }
 
     @Test
@@ -111,7 +115,7 @@ class HdcClientTest {
         assertThat(r.ok()).isTrue();
         assertThat(r.message()).isEqualTo("Connect OK");
         assertThat(captured.get(0)).containsExactly(
-                "/opt/hdc", "tconn", "192.168.1.100:10123");
+                Path.of("/opt/hdc").toString(), "tconn", "192.168.1.100:10123");
     }
 
     @Test
@@ -136,7 +140,7 @@ class HdcClientTest {
         assertThat(r.ok()).isTrue();
         assertThat(r.message()).isEqualTo("已断开");
         assertThat(captured.get(0)).containsExactly(
-                "/opt/hdc", "tconn", "192.168.1.100:10123", "-remove");
+                Path.of("/opt/hdc").toString(), "tconn", "192.168.1.100:10123", "-remove");
     }
 
     @Test
@@ -161,7 +165,7 @@ class HdcClientTest {
         hdc.rportRemoveFast("SN1", "tcp:9960", "tcp:54321", 3);
         assertThat(captured).hasSize(1);
         assertThat(captured.get(0)).containsExactly(
-                "/opt/hdc", "-t", "SN1", "fport", "rm", "tcp:9960", "tcp:54321");
+                Path.of("/opt/hdc").toString(), "-t", "SN1", "fport", "rm", "tcp:9960", "tcp:54321");
         assertThat(timeouts).containsExactly(3L);
     }
 }
