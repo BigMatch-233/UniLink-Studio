@@ -1,0 +1,20 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "UniLink 无线投屏传声与文件互传伴侣组件"
+    },
+    {
+      "name": "entry_desc",
+      "value": "UniLink 伴侣"
+    },
+    {
+      "name": "entry_label",
+      "value": "UniLink 伴侣"
+    },
+    {
+      "name": "keep_background_running_reason",
+      "value": "投屏期间在后台保持系统声音同步与无线文件互传连接"
+    }
+  ]
+}

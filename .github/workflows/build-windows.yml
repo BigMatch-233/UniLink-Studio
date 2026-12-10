@@ -1,0 +1,113 @@
+name: Build UniLink Windows x64
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build-windows-x64:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: maven
+
+      - name: Download official Android platform-tools (adb.exe + DLLs)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $zipPath = Join-Path $env:RUNNER_TEMP "platform-tools-windows.zip"
+          $extractDir = Join-Path $env:RUNNER_TEMP "platform-tools-extract"
+          Invoke-WebRequest -Uri "https://dl.google.com/android/repository/platform-tools-latest-windows.zip" -OutFile $zipPath
+          Expand-Archive -Path $zipPath -DestinationPath $extractDir -Force
+
+          $winAdbDir = "mac-client/src/main/resources/adb/win"
+          New-Item -ItemType Directory -Force -Path $winAdbDir | Out-Null
+          foreach ($f in @("adb.exe", "AdbWinApi.dll", "AdbWinUsbApi.dll")) {
+            $src = Join-Path $extractDir "platform-tools/$f"
+            if (-not (Test-Path $src)) {
+              throw "Missing expected platform-tools file: $src"
+            }
+            Copy-Item -Path $src -Destination (Join-Path $winAdbDir $f) -Force
+          }
+          Get-ChildItem $winAdbDir
+
+      - name: Run unit tests (Windows x64)
+        working-directory: mac-client
+        run: mvn -B -Pwindows-x64 test
+
+      - name: Package JAR and runtime dependencies
+        working-directory: mac-client
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          # Strip macOS-only binaries from the Windows bundle to keep zip smaller
+          if (Test-Path "src/main/resources/adb/mac") { Remove-Item -Recurse -Force "src/main/resources/adb/mac" }
+          if (Test-Path "src/main/resources/native/macos") { Remove-Item -Recurse -Force "src/main/resources/native/macos" }
+          mvn -B -Pwindows-x64 package -DskipTests
+          Copy-Item -Path "target/hnscrcpy-1.0.3.jar" -Destination "target/libs/" -Force
+
+      - name: Build portable Windows x64 app-image (UniLink.exe + bundled JRE)
+        working-directory: mac-client
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (Test-Path "target/dist") { Remove-Item -Recurse -Force "target/dist" }
+          New-Item -ItemType Directory -Force -Path "target/dist" | Out-Null
+
+          jpackage `
+            --type app-image `
+            --name UniLink `
+            --app-version 2.0.0 `
+            --vendor "UniLink" `
+            --description "UniLink Studio - Cross-Platform Wireless Device Hub" `
+            --input target/libs `
+            --main-jar hnscrcpy-1.0.3.jar `
+            --main-class com.hnscrcpy.Launcher `
+            --java-options "-Xmx1G" `
+            --java-options "-Dfile.encoding=UTF-8" `
+            --java-options "-Dsun.stdout.encoding=UTF-8" `
+            --java-options "-Dsun.stderr.encoding=UTF-8" `
+            --icon design/icon/hnscrcpy.ico `
+            --dest target/dist
+
+          $exePath = "target/dist/UniLink/UniLink.exe"
+          if (-not (Test-Path $exePath)) {
+            throw "Expected UniLink.exe was not generated at $exePath"
+          }
+          Write-Host "Built executable:"
+          Get-Item $exePath | Format-Table Name, Length, LastWriteTime
+
+      - name: Verify UniLink.exe --version
+        working-directory: mac-client
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          # Ensure launcher initializes cleanly inside bundled runtime
+          $p = Start-Process -FilePath "target/dist/UniLink/UniLink.exe" -ArgumentList "--version" -Wait -PassThru -NoNewWindow
+          if ($p.ExitCode -ne 0) {
+            throw "UniLink.exe --version exited with code $($p.ExitCode)"
+          }
+
+      - name: Compress UniLink-Windows-x64.zip
+        working-directory: mac-client
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $outZip = "target/dist/UniLink-Windows-x64.zip"
+          Compress-Archive -Path "target/dist/UniLink" -DestinationPath $outZip -CompressionLevel Optimal -Force
+          Get-Item $outZip | Format-Table Name, Length
+
+      - name: Upload UniLink-Windows-x64 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: UniLink-Windows-x64
+          path: mac-client/target/dist/UniLink-Windows-x64.zip
+          retention-days: 30

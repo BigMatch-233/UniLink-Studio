@@ -1,0 +1,41 @@
+# Local offline toolchain & vendor downloads
+.toolchain/
+vendor/
+
+# Maven & Java build outputs
+**/target/
+*.class
+*.log
+*.hprof
+hs_err_pid*.log
+
+# Android icon helper build scratch
+android-icon-helper/build/
+android-icon-helper/out/
+
+# HarmonyOS DevEco Studio / Hvigor build artifacts
+phone-audio-hap/.hvigor/
+phone-audio-hap/.idea/
+phone-audio-hap/.sign/
+phone-audio-hap/build/
+phone-audio-hap/oh_modules/
+phone-audio-hap/**/build/
+phone-audio-hap/**/oh_modules/
+phone-audio-hap/local.properties
+
+# CI-downloaded Windows adb binaries (fetched dynamically in GitHub Actions)
+mac-client/src/main/resources/adb/win/
+
+# OS & IDE files
+.DS_Store
+Thumbs.db
+.idea/
+*.iml
+.vscode/
+
+# User secrets / local configs
+.env
+*.pem
+*.p12
+*.keystore
+*.jks
