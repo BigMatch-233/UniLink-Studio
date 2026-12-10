@@ -100,14 +100,24 @@ public final class FrameRenderer {
     }
 
     /**
-     * 建议的解码输出尺寸上限：视图实际显示尺寸 ×2（超采样保清晰，封顶解码原生）。
-     * 视图尚未布局完成时返回 null（不限制）。
+     * 建议的解码输出尺寸上限：视图实际显示尺寸 ×2（超采样保清晰，封顶解码原生）；
+     * 保底短边 ≥720px，确保小悬浮窗直采画面供 AI 视觉识别时文字锐利清晰。
      */
     public int[] desiredOutputSize() {
         var b = view.getLayoutBounds();
         if (b.getWidth() < 1 || b.getHeight() < 1) {
             return null;
         }
-        return new int[]{(int) Math.ceil(b.getWidth() * 2), (int) Math.ceil(b.getHeight() * 2)};
+        double bw = b.getWidth();
+        double bh = b.getHeight();
+        int outW = (int) Math.ceil(bw * 2);
+        int outH = (int) Math.ceil(bh * 2);
+        int shortSide = Math.min(outW, outH);
+        if (shortSide > 0 && shortSide < 720) {
+            double scale = 720.0 / shortSide;
+            outW = (int) Math.ceil(outW * scale);
+            outH = (int) Math.ceil(outH * scale);
+        }
+        return new int[]{outW, outH};
     }
 }

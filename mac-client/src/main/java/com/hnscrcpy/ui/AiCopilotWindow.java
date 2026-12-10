@@ -591,28 +591,30 @@ public final class AiCopilotWindow {
         }
     }
 
-    /** 根据 AI 调用的手机工具类型，在右侧实时画面精准触发扫光 / 0~1000 归一化点击涟漪 / 滑动光轨 / 输入浮标。 */
+    /** 根据 AI 调用的手机工具类型，在右侧实时画面精准触发扫光 / 图片像素点击涟漪 / 滑动光轨 / 输入浮标。 */
     private void triggerScreenFxForTool(String toolName, Map<String, Object> args) {
         if (toolName == null || mirrorSession == null) return;
         Map<String, Object> a = args != null ? args : Map.of();
+        int[] sent = toolkit.lastSentSize(activeDevice);
+        int sw = sent[0], sh = sent[1];
         switch (toolName) {
             case "phone_observe" -> fxOverlay.triggerScan("✦ 视觉扫描 & SoM 控件标注…");
             case "phone_screenshot" -> fxOverlay.triggerScan("✦ 视觉扫描截屏中…");
             case "phone_ui_tree" -> fxOverlay.triggerScan("✦ 解析界面控件树…");
             case "phone_tap" -> {
-                int x = MiniJson.intVal(a, "x", 500);
-                int y = MiniJson.intVal(a, "y", 500);
-                fxOverlay.triggerTap(x, y, 1000, 1000, "✦ 点击 (" + x + "," + y + ")");
+                int x = MiniJson.intVal(a, "x", sw / 2);
+                int y = MiniJson.intVal(a, "y", sh / 2);
+                fxOverlay.triggerTap(x, y, sw, sh, "✦ 点击 (" + x + "," + y + ")");
             }
             case "phone_long_press" -> {
-                int x = MiniJson.intVal(a, "x", 500);
-                int y = MiniJson.intVal(a, "y", 500);
-                fxOverlay.triggerTap(x, y, 1000, 1000, "✦ 长按");
+                int x = MiniJson.intVal(a, "x", sw / 2);
+                int y = MiniJson.intVal(a, "y", sh / 2);
+                fxOverlay.triggerTap(x, y, sw, sh, "✦ 长按");
             }
             case "phone_swipe" -> fxOverlay.triggerSwipe(
-                    MiniJson.intVal(a, "x1", 500), MiniJson.intVal(a, "y1", 750),
-                    MiniJson.intVal(a, "x2", 500), MiniJson.intVal(a, "y2", 250),
-                    1000, 1000);
+                    MiniJson.intVal(a, "x1", sw / 2), MiniJson.intVal(a, "y1", (int) (sh * 0.75)),
+                    MiniJson.intVal(a, "x2", sw / 2), MiniJson.intVal(a, "y2", (int) (sh * 0.25)),
+                    sw, sh);
             case "phone_input_text" -> fxOverlay.triggerInputToast(MiniJson.str(a, "text", ""));
             default -> { }
         }

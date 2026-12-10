@@ -324,7 +324,7 @@ public final class PhoneAgentEngine {
                 ? "当前未连接手机，若用户要求操控手机请提醒其在设备中心连接。"
                 : "当前在线设备：" + d.displayName() + "（" + d.platform().label() + " · " + d.serial() + "）。";
         String modeHint = profile.visionEnabled()
-                ? "当前模型支持视觉：查看界面时请首选【phone_observe】，一次获取带 [1][2][3] SoM 编号框与四边 0~1000 刻度标尺的截屏和控件索引表。"
+                ? "当前模型支持视觉：查看界面时请首选【phone_observe】，一次获取带 [1][2][3] SoM 编号框与顶部/左侧像素标尺的截屏和控件索引表。"
                 : "当前模型为纯文本模式（不支持看图）：请勿调用 phone_observe/phone_screenshot，优先使用 phone_ui_tree、phone_tap_element、phone_tap_text、phone_notifications 完成任务。";
         StringBuilder sb = new StringBuilder();
         sb.append("你是 UniLink 内置的手机智能体助手（零安装无线 ADB 控制，中文回答简洁干练）。\n")
@@ -332,7 +332,7 @@ public final class PhoneAgentEngine {
                 .append(modeHint).append('\n')
                 .append("精准点击规范（务必严格遵守，保证零偏差）：\n")
                 .append("1. 点击按钮或输入框时，优先用 phone_tap_element(id) 按编号直点，或用 phone_tap_text(text) 按可见文字直点（均为 0 像素误差）。\n")
-                .append("2. 仅当目标没有编号（如纯图片、广告关闭叉号、小程序画布）时，才调用 phone_tap(x, y) / phone_swipe；所有坐标严格采用【0~1000 归一化千分比坐标系】（0=最左/最顶，1000=最右/最底，直接对照图片四边标尺读数，绝对不要输出 1080/1440/3200 等物理像素！）。\n")
+                .append("2. 当目标无编号时，调用 phone_tap(x, y) / phone_swipe：所有坐标直接采用【所看截屏图片的真实像素坐标】（例如工具返回提示图片像素尺寸 720x1600，则 x 范围 0~720、y 范围 0~1600，图片顶部和左侧标尺数字即为对应像素值，无需手动换算物理分辨率）。\n")
                 .append("3. 输入中文或搜索词前，先点输入框获取焦点，再调用 phone_input_text（底层走零安装剪贴板粘贴，原生支持中文与 Emoji）。\n")
                 .append("4. 遇到支付密码、转账确认、短信验证码、人脸/指纹验证或黑屏安全页，立即停止并提示用户人工接管。\n")
                 .append("5. 始终以最新一条用户消息为唯一目标；如果用户换了新任务，立刻彻底放弃此前话题，不要继续旧操作。\n");

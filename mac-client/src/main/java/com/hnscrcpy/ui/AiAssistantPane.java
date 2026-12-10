@@ -434,14 +434,16 @@ public final class AiAssistantPane extends VBox {
                 setStatus("正在执行手机动作：" + ev.title());
                 if (liveScreenPane.isConnected()) {
                     var fx = liveScreenPane.fxOverlay();
+                    int[] sent = toolkit.lastSentSize(deviceCombo.getValue());
+                    int sw = sent[0], sh = sent[1];
                     String tn = ev.toolName() == null ? "" : ev.toolName();
                     if ("phone_observe".equals(tn) || "phone_screenshot".equals(tn) || "phone_ui_tree".equals(tn))
                         fx.triggerScan("✦ 视觉扫描中…");
                     else if ("phone_tap".equals(tn) || "phone_long_press".equals(tn))
-                        fx.triggerTap(MiniJson.intVal(ev.toolArgs(), "x", 500), MiniJson.intVal(ev.toolArgs(), "y", 500), 1000, 1000, "✦ 点击");
+                        fx.triggerTap(MiniJson.intVal(ev.toolArgs(), "x", sw / 2), MiniJson.intVal(ev.toolArgs(), "y", sh / 2), sw, sh, "✦ 点击");
                     else if ("phone_swipe".equals(tn))
-                        fx.triggerSwipe(MiniJson.intVal(ev.toolArgs(), "x1", 500), MiniJson.intVal(ev.toolArgs(), "y1", 750),
-                                MiniJson.intVal(ev.toolArgs(), "x2", 500), MiniJson.intVal(ev.toolArgs(), "y2", 250), 1000, 1000);
+                        fx.triggerSwipe(MiniJson.intVal(ev.toolArgs(), "x1", sw / 2), MiniJson.intVal(ev.toolArgs(), "y1", (int) (sh * 0.75)),
+                                MiniJson.intVal(ev.toolArgs(), "x2", sw / 2), MiniJson.intVal(ev.toolArgs(), "y2", (int) (sh * 0.25)), sw, sh);
                     else if ("phone_input_text".equals(tn)) fx.triggerInputToast(MiniJson.str(ev.toolArgs(), "text", ""));
                 }
                 ensureActiveThoughtCard().appendEntry("▸ 调用工具 · " + ev.title(), ev.body(), null, "#38bdf8");

@@ -90,6 +90,20 @@ public final class PhoneAgentToolkit {
     public record UiElement(int index, String type, String text, String desc, String id,
                             boolean clickable, boolean editable, boolean scrollable,
                             int cx, int cy, int x1, int y1, int x2, int y2) {
+        public Map<String, Object> toImagePixelMap(int physW, int physH, int sentW, int sentH) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("id", index);
+            m.put("type", type);
+            if (!text.isEmpty()) m.put("text", text);
+            if (!desc.isEmpty()) m.put("desc", desc);
+            if (!id.isEmpty()) m.put("res", id);
+            if (clickable) m.put("click", true);
+            if (editable) m.put("edit", true);
+            if (scrollable) m.put("scroll", true);
+            m.put("xy", List.of(physToImg(cx, physW, sentW), physToImg(cy, physH, sentH)));
+            return m;
+        }
+
         public Map<String, Object> toNormalizedMap(int physW, int physH) {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("id", index);
@@ -113,12 +127,15 @@ public final class PhoneAgentToolkit {
     private volatile boolean allowShellTool = false;
     private volatile Function<String, ToolResult> compositeTaskHandler;
 
-    // 缓存每台设备的真实物理分辨率与最新一次 SoM 编号控件表
+    // 缓存每台设备的真实物理分辨率、发给 AI 的图片像素尺寸与最新一次 SoM 编号控件表
     private final Map<String, int[]> physSizeCache = new ConcurrentHashMap<>();
+    private final Map<String, int[]> lastSentSizeCache = new ConcurrentHashMap<>();
     private final Map<String, List<UiElement>> observedElementsCache = new ConcurrentHashMap<>();
     // 动态动画页 uiautomator 超时冷却（避免每轮白等 2~3 秒）
     private final Map<String, Long> uiDumpCooldownUntilMs = new ConcurrentHashMap<>();
     private static final long UI_DUMP_COOLDOWN_MS = 12_000L;
+    private static final int AI_TARGET_PORTRAIT_W = 720;
+    private static final int AI_TARGET_LANDSCAPE_W = 1280;
     private volatile Function<DeviceInfo, BufferedImage> liveFrameProvider;
 
     public PhoneAgentToolkit(Supplier<List<DeviceInfo>> devicesSupplier,
@@ -148,7 +165,19 @@ public final class PhoneAgentToolkit {
                 .orElse(all.isEmpty() ? null : all.get(0));
     }
 
-    // ==================== 坐标归一化工具（行业标准 0~1000 坐标系） ====================
+    // ==================== 统一图片像素坐标系（与发送给 VLM 的图片像素 1:1 对齐） ====================
+
+    public static int imgToPhys(int imgCoord, int sentSize, int physSize) {
+        if (physSize <= 0) return Math.max(0, imgCoord);
+        int base = sentSize > 0 ? sentSize : 720;
+        int clamped = Math.max(0, Math.min(base, imgCoord));
+        return (int) Math.round(clamped * (physSize / (double) base));
+    }
+
+    public static int physToImg(int physCoord, int physSize, int sentSize) {
+        if (physSize <= 0 || sentSize <= 0) return Math.max(0, physCoord);
+        return Math.max(0, Math.min(sentSize, (int) Math.round(physCoord * (sentSize / (double) physSize))));
+    }
 
     public static int normToPhys(int norm, int physSize) {
         if (physSize <= 0) return Math.max(0, norm);
@@ -161,12 +190,21 @@ public final class PhoneAgentToolkit {
         return Math.max(0, Math.min(1000, (int) Math.round(phys * 1000.0 / physSize)));
     }
 
+    /** 返回最近一次发给 AI 模型的图片像素尺寸 {sentW, sentH}（供 UI 光效精准对齐）。 */
+    public int[] lastSentSize(DeviceInfo d) {
+        if (d != null) {
+            int[] cached = lastSentSizeCache.get(d.serial());
+            if (cached != null && cached[0] > 0 && cached[1] > 0) return cached;
+        }
+        return new int[]{AI_TARGET_PORTRAIT_W, 1600};
+    }
+
     // ==================== 统一工具 Schema（兼容 OpenAI Tools & MCP） ====================
 
     public List<Map<String, Object>> mcpToolSchemas(boolean includeRunTask) {
         List<Map<String, Object>> list = new ArrayList<>();
         list.add(tool("phone_observe",
-                "【首选感知工具】一步获取带 [1][2][3] SoM 编号框和 0~1000 边缘标尺的高清截屏 + 精简控件索引表。之后可直接用 phone_tap_element(id) 零误差点击！",
+                "【首选感知工具】一步获取带 [1][2][3] SoM 编号框与四边像素刻度标尺的高清截屏 + 精简控件索引表（图片像素尺寸通常为 720x1600）。之后优先用 phone_tap_element(id)，无编号时直接按图片像素坐标调用 phone_tap(x,y)！",
                 Map.of(), List.of()));
         list.add(tool("phone_tap_element",
                 "【首选点击方式 · 0 像素误差】按 phone_observe 返回的控件编号 id 精确点击该按钮/输入框的原生几何中心",
@@ -178,18 +216,18 @@ public final class PhoneAgentToolkit {
                         "index", intProp("若存在多个匹配项，指定第几个（从 0 开始，默认 0）")),
                 List.of("text")));
         list.add(tool("phone_tap",
-                "按 0~1000 归一化相对坐标点击屏幕（仅用于无编号的图片/广告/自定义画布！x: 0最左~1000最右，y: 0最顶~1000最底，切勿填物理像素）",
-                Map.of("x", intProp("横向归一化坐标 0~1000"), "y", intProp("纵向归一化坐标 0~1000")),
+                "按最近一次截屏的【图片像素坐标 (x, y)】点击屏幕（例如图片为 720x1600 时，x 范围 0~720，y 范围 0~1600，与图片顶部/左侧标尺像素数字完全一致）",
+                Map.of("x", intProp("图片横向像素坐标（0 ~ image_width）"), "y", intProp("图片纵向像素坐标（0 ~ image_height）")),
                 List.of("x", "y")));
         list.add(tool("phone_long_press",
-                "按 0~1000 归一化坐标长按屏幕指定位置",
-                Map.of("x", intProp("横向归一化坐标 0~1000"), "y", intProp("纵向归一化坐标 0~1000"),
+                "按最近一次截屏的【图片像素坐标 (x, y)】长按屏幕指定位置",
+                Map.of("x", intProp("图片横向像素坐标（0 ~ image_width）"), "y", intProp("图片纵向像素坐标（0 ~ image_height）"),
                         "duration_ms", intProp("长按毫秒数，默认 800")),
                 List.of("x", "y")));
         list.add(tool("phone_swipe",
-                "按 0~1000 归一化坐标在屏幕上滑动（例如上滑翻页：x1=500,y1=780,x2=500,y2=250）",
-                Map.of("x1", intProp("起点 X (0~1000)"), "y1", intProp("起点 Y (0~1000)"),
-                        "x2", intProp("终点 X (0~1000)"), "y2", intProp("终点 Y (0~1000)"),
+                "按最近一次截屏的【图片像素坐标】在屏幕上滑动（例如 720x1600 上滑翻页：x1=360,y1=1200,x2=360,y2=400）",
+                Map.of("x1", intProp("起点图片像素 X"), "y1", intProp("起点图片像素 Y"),
+                        "x2", intProp("终点图片像素 X"), "y2", intProp("终点图片像素 Y"),
                         "duration_ms", intProp("滑动耗时毫秒，默认 320")),
                 List.of("x1", "y1", "x2", "y2")));
         list.add(tool("phone_input_text",
@@ -201,8 +239,8 @@ public final class PhoneAgentToolkit {
         list.add(tool("phone_key", "按下手机系统按键",
                 Map.of("key", strProp("按键名：back / home / recent / enter / wake / lock / vol_up / vol_down / delete")),
                 List.of("key")));
-        list.add(tool("phone_screenshot", "仅截取带 0~1000 标尺的高清屏幕画面（常规交互请优先用 phone_observe）", Map.of(), List.of()));
-        list.add(tool("phone_ui_tree", "仅读取当前界面的精简 UI 控件树 JSON（返回编号 id 与 0~1000 归一化坐标 xy1000，纯文本模型首选）", Map.of(), List.of()));
+        list.add(tool("phone_screenshot", "仅截取带像素刻度标尺的高清屏幕画面（常规交互请优先用 phone_observe）", Map.of(), List.of()));
+        list.add(tool("phone_ui_tree", "仅读取当前界面的精简 UI 控件树 JSON（返回编号 id 与图片像素坐标 xy，纯文本模型首选）", Map.of(), List.of()));
         list.add(tool("phone_focused_app", "查询当前手机前台正在运行的应用包名与页面 Activity", Map.of(), List.of()));
         list.add(tool("phone_notifications", "读取手机通知栏最新通知（含微信/短信/快递/验证码等标题与正文）", Map.of(), List.of()));
         list.add(tool("phone_device_status", "读取手机硬件信息、电量、温度、分辨率与存储状态", Map.of(), List.of()));
@@ -311,12 +349,15 @@ public final class PhoneAgentToolkit {
                 int[] phys = resolvePhysicalSizeMatchingOrientation(d, liveImg.getWidth(), liveImg.getHeight());
                 int origW = phys[0];
                 int origH = phys[1];
+                int[] sentDims = computeTargetImageSize(origW, origH);
+                lastSentSizeCache.put(d.serial(), sentDims);
                 List<UiElement> elements = List.of();
                 if (withSoM && d.isAndroid() && adb != null) {
                     elements = tryDumpUiElementsAdaptive(d, origW, origH);
                 }
-                String b64 = encodeAnnotatedJpeg(liveImg, 1080, 0.82f, withSoM ? elements : List.of(), origW, origH);
-                return buildObserveResult(withSoM, elements, b64, origW, origH, true);
+                String b64 = encodeAnnotatedJpeg(liveImg, sentDims[0], sentDims[1], 0.84f,
+                        withSoM ? elements : List.of(), origW, origH);
+                return buildObserveResult(withSoM, elements, b64, origW, origH, sentDims[0], sentDims[1], true);
             }
 
             // 2. 未开启实时监控（或监控首帧全黑）时，回退 ADB screencap / HDC snapshot_display
@@ -356,6 +397,8 @@ public final class PhoneAgentToolkit {
                 int origW = img.getWidth();
                 int origH = img.getHeight();
                 physSizeCache.put(d.serial(), new int[]{origW, origH});
+                int[] sentDims = computeTargetImageSize(origW, origH);
+                lastSentSizeCache.put(d.serial(), sentDims);
                 if (withSoM) {
                     elements = filterReasonableElements(elements, origW, origH);
                     observedElementsCache.put(d.serial(), elements);
@@ -365,14 +408,15 @@ public final class PhoneAgentToolkit {
                 }
 
                 boolean blackScreen = isMostlyBlack(img);
-                String b64 = encodeAnnotatedJpeg(img, 1080, 0.82f, withSoM ? elements : List.of(), origW, origH);
+                String b64 = encodeAnnotatedJpeg(img, sentDims[0], sentDims[1], 0.84f,
+                        withSoM ? elements : List.of(), origW, origH);
 
                 if (blackScreen) {
                     return new ToolResult(true,
                             "⚠ 检测到全黑画面（可能处于锁屏或银行/支付 FLAG_SECURE 安全页面，请唤醒或人工接管）",
                             b64, origW, origH);
                 }
-                return buildObserveResult(withSoM, elements, b64, origW, origH, false);
+                return buildObserveResult(withSoM, elements, b64, origW, origH, sentDims[0], sentDims[1], false);
             } finally {
                 Files.deleteIfExists(tmp);
             }
@@ -428,21 +472,36 @@ public final class PhoneAgentToolkit {
         return elements;
     }
 
+    /** 计算发给 VLM 的统一标准像素尺寸（竖屏固定宽 720，横屏固定宽 1280，严格保持原屏宽高比）。 */
+    static int[] computeTargetImageSize(int origW, int origH) {
+        int safeW = Math.max(1, origW);
+        int safeH = Math.max(1, origH);
+        int targetW = safeW > safeH ? AI_TARGET_LANDSCAPE_W : AI_TARGET_PORTRAIT_W;
+        int tw = targetW;
+        int th = Math.max(1, (int) Math.round(safeH * (tw / (double) safeW)));
+        return new int[]{tw, th};
+    }
+
     private ToolResult buildObserveResult(boolean withSoM, List<UiElement> elements,
-                                          String b64, int origW, int origH, boolean fromLiveStream) {
+                                          String b64, int origW, int origH,
+                                          int sentW, int sentH, boolean fromLiveStream) {
         String sourceTag = fromLiveStream ? "（实时监控零延迟直采）" : "";
+        String dimHint = "图片像素尺寸 " + sentW + "x" + sentH + "（x: 0~" + sentW + ", y: 0~" + sentH + "）";
         if (withSoM && !elements.isEmpty()) {
             List<Map<String, Object>> table = elements.stream()
-                    .map(el -> el.toNormalizedMap(origW, origH)).toList();
+                    .map(el -> el.toImagePixelMap(origW, origH, sentW, sentH)).toList();
             String payload = MiniJson.stringify(Map.of(
-                    "note", "截屏已叠加 [id] 编号与 0~1000 边缘标尺" + sourceTag
-                            + "。点击编号请直接用 phone_tap_element(id)（0误差）；若无编号请对照标尺用 phone_tap(x,y) 传入 0~1000 归一化坐标。",
+                    "note", "截屏已叠加 [id] 编号与像素刻度标尺" + sourceTag + "，" + dimHint
+                            + "。点击编号请直接用 phone_tap_element(id)；若无编号请直接按图片像素坐标调用 phone_tap(x,y)。",
                     "source", fromLiveStream ? "live_mirror" : "adb_screencap",
+                    "image_width", sentW,
+                    "image_height", sentH,
                     "element_count", table.size(),
                     "elements", table));
             return new ToolResult(true, payload, b64, origW, origH);
         }
-        String note = "截屏成功" + sourceTag + "（已叠加 0~1000 边缘刻度标尺）。请务必使用 0~1000 归一化坐标调用 phone_tap / phone_swipe，切勿填物理像素。";
+        String note = "截屏成功" + sourceTag + "，" + dimHint
+                + "（顶部与左侧标尺数字即为对应像素坐标）。请直接按图片像素坐标调用 phone_tap / phone_swipe。";
         return new ToolResult(true, note, b64, origW, origH);
     }
 
@@ -505,44 +564,59 @@ public final class PhoneAgentToolkit {
         return pool.get(idx);
     }
 
-    private ToolResult execTapNormalized(DeviceInfo d, int normX, int normY) {
+    private int[] resolveSentImageSize(DeviceInfo d, int[] phys) {
+        int[] cached = lastSentSizeCache.get(d.serial());
+        if (cached != null && cached[0] > 0 && cached[1] > 0) return cached;
+        return computeTargetImageSize(phys[0], phys[1]);
+    }
+
+    private ToolResult execTapNormalized(DeviceInfo d, int imgX, int imgY) {
         int[] wh = resolvePhysicalSize(d);
-        int px = normToPhys(normX, wh[0]);
-        int py = normToPhys(normY, wh[1]);
+        int[] sent = resolveSentImageSize(d, wh);
+        int px = imgToPhys(imgX, sent[0], wh[0]);
+        int py = imgToPhys(imgY, sent[1], wh[1]);
+        int nx = physToNorm(px, wh[0]);
+        int ny = physToNorm(py, wh[1]);
         if (d.isAndroid()) {
             adb.shell(d.serial(), "input tap " + px + " " + py, 6);
         } else {
             hdc.shell(d.serial(), "uinput -T -c " + px + " " + py, 6);
         }
-        return ToolResult.okTap("已点击归一化坐标 (" + normX + ", " + normY + ") -> 物理 (" + px + ", " + py + ")", normX, normY);
+        return ToolResult.okTap("已点击图片像素 (" + imgX + ", " + imgY + ") / " + sent[0] + "x" + sent[1]
+                + " -> 物理 (" + px + ", " + py + ")", nx, ny);
     }
 
-    private ToolResult execLongPressNormalized(DeviceInfo d, int normX, int normY, int ms) {
+    private ToolResult execLongPressNormalized(DeviceInfo d, int imgX, int imgY, int ms) {
         int[] wh = resolvePhysicalSize(d);
-        int px = normToPhys(normX, wh[0]);
-        int py = normToPhys(normY, wh[1]);
+        int[] sent = resolveSentImageSize(d, wh);
+        int px = imgToPhys(imgX, sent[0], wh[0]);
+        int py = imgToPhys(imgY, sent[1], wh[1]);
+        int nx = physToNorm(px, wh[0]);
+        int ny = physToNorm(py, wh[1]);
         int dur = Math.max(200, Math.min(5000, ms));
         if (d.isAndroid()) {
             adb.shell(d.serial(), "input swipe " + px + " " + py + " " + px + " " + py + " " + dur, 8);
         } else {
             hdc.shell(d.serial(), "uinput -T -m " + px + " " + py + " " + px + " " + py + " " + dur, 8);
         }
-        return ToolResult.okTap("已长按归一化坐标 (" + normX + ", " + normY + ") " + dur + "ms", normX, normY);
+        return ToolResult.okTap("已长按图片像素 (" + imgX + ", " + imgY + ") " + dur + "ms", nx, ny);
     }
 
-    private ToolResult execSwipeNormalized(DeviceInfo d, int nx1, int ny1, int nx2, int ny2, int ms) {
+    private ToolResult execSwipeNormalized(DeviceInfo d, int ix1, int iy1, int ix2, int iy2, int ms) {
         int[] wh = resolvePhysicalSize(d);
-        int px1 = normToPhys(nx1, wh[0]);
-        int py1 = normToPhys(ny1, wh[1]);
-        int px2 = normToPhys(nx2, wh[0]);
-        int py2 = normToPhys(ny2, wh[1]);
+        int[] sent = resolveSentImageSize(d, wh);
+        int px1 = imgToPhys(ix1, sent[0], wh[0]);
+        int py1 = imgToPhys(iy1, sent[1], wh[1]);
+        int px2 = imgToPhys(ix2, sent[0], wh[0]);
+        int py2 = imgToPhys(iy2, sent[1], wh[1]);
         int dur = Math.max(80, Math.min(3000, ms));
         if (d.isAndroid()) {
             adb.shell(d.serial(), "input swipe " + px1 + " " + py1 + " " + px2 + " " + py2 + " " + dur, 8);
         } else {
             hdc.shell(d.serial(), "uinput -T -m " + px1 + " " + py1 + " " + px2 + " " + py2 + " " + dur, 8);
         }
-        return ToolResult.ok("已滑动 (" + nx1 + "," + ny1 + ") -> (" + nx2 + "," + ny2 + ") [物理 " + px1 + "," + py1 + " -> " + px2 + "," + py2 + "]");
+        return ToolResult.ok("已滑动 (" + ix1 + "," + iy1 + ") -> (" + ix2 + "," + iy2 + ") [物理 "
+                + px1 + "," + py1 + " -> " + px2 + "," + py2 + "]");
     }
 
     private int[] resolvePhysicalSize(DeviceInfo d) {
@@ -570,16 +644,22 @@ public final class PhoneAgentToolkit {
             return ToolResult.err("精简 UI 控件树目前仅支持 Android（鸿蒙请使用 phone_observe）");
         }
         String xml = adb.shell(d.serial(),
-                "uiautomator dump /data/local/tmp/unilink_ui.xml >/dev/null 2>&1 && cat /data/local/tmp/unilink_ui.xml", 12);
+                "rm -f /data/local/tmp/unilink_ui.xml"
+                        + "; timeout 3 uiautomator dump --compressed /data/local/tmp/unilink_ui.xml >/dev/null 2>&1"
+                        + "; [ -f /data/local/tmp/unilink_ui.xml ] && cat /data/local/tmp/unilink_ui.xml", 6);
         if (xml == null || !xml.contains("<node")) {
             return ToolResult.err("未能导出 UI 控件树（屏幕可能熄屏、动画中或为游戏/WebView，请使用 phone_observe）");
         }
         int[] wh = resolvePhysicalSize(d);
+        int[] sent = resolveSentImageSize(d, wh);
         List<UiElement> elements = filterReasonableElements(parseCompactUiXml(xml, 90), wh[0], wh[1]);
         observedElementsCache.put(d.serial(), elements);
-        List<Map<String, Object>> compact = elements.stream().map(el -> el.toNormalizedMap(wh[0], wh[1])).toList();
+        List<Map<String, Object>> compact = elements.stream()
+                .map(el -> el.toImagePixelMap(wh[0], wh[1], sent[0], sent[1])).toList();
         return ToolResult.ok(MiniJson.stringify(Map.of(
-                "note", "可直接用 phone_tap_element(id) 零误差点击，或用 xy1000（0~1000 归一化坐标）",
+                "note", "可直接用 phone_tap_element(id) 零误差点击，或用 xy（对应 " + sent[0] + "x" + sent[1] + " 图片像素坐标）",
+                "image_width", sent[0],
+                "image_height", sent[1],
                 "element_count", compact.size(),
                 "elements", compact)));
     }
@@ -863,22 +943,18 @@ public final class PhoneAgentToolkit {
         }
     }
 
-    // ==================== 1080p SoM 标注 + 0~1000 标尺图像编码 ====================
+    // ==================== 统一像素坐标系 SoM 标注 + 像素刻度标尺图像编码 ====================
 
-    private static String encodeAnnotatedJpeg(BufferedImage src, int maxWidth, float quality,
+    private static String encodeAnnotatedJpeg(BufferedImage src, int tw, int th, float quality,
                                               List<UiElement> elements, int origW, int origH) throws Exception {
-        int w = src.getWidth();
-        int h = src.getHeight();
-        int tw = Math.min(w, maxWidth);
-        int th = Math.max(1, (int) Math.round(h * (tw / (double) w)));
         BufferedImage canvas = new BufferedImage(tw, th, BufferedImage.TYPE_INT_RGB);
         Graphics2D g = canvas.createGraphics();
-        g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+        g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
         g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
         g.drawImage(src, 0, 0, tw, th, null);
 
-        // 1. 极淡 0~1000 边缘标尺与虚线参考网格（大幅提升纯视觉无控件元素定位精度）
+        // 1. 像素刻度标尺与极淡参考网格（标尺数字直接等于图片真实像素坐标 0..tw / 0..th，与所有 VLM 原生视觉定位 100% 统一）
         drawRulerOverlay(g, tw, th);
 
         // 2. Set-of-Mark (SoM) 编号框与高对比小徽章（仅绘制在发给 AI 的图片上）
@@ -931,24 +1007,32 @@ public final class PhoneAgentToolkit {
     }
 
     private static void drawRulerOverlay(Graphics2D g, int tw, int th) {
-        Font rulerFont = new Font("Monospaced", Font.BOLD, Math.max(11, tw / 72));
+        Font rulerFont = new Font("Monospaced", Font.BOLD, Math.max(12, tw / 58));
         g.setFont(rulerFont);
+        FontMetrics fm = g.getFontMetrics();
         g.setStroke(new BasicStroke(1f));
-        for (int n = 100; n <= 900; n += 100) {
-            int x = (int) Math.round(tw * n / 1000.0);
-            int y = (int) Math.round(th * n / 1000.0);
-            // 极淡辅助网格线
+        int step = 100;
+        for (int x = step; x <= tw - 32; x += step) {
             g.setColor(new Color(56, 189, 248, 34));
             g.drawLine(x, 0, x, th);
+            String lbl = String.valueOf(x);
+            int lw = fm.stringWidth(lbl) + 6;
+            int lh = fm.getHeight();
+            g.setColor(new Color(15, 23, 42, 170));
+            g.fillRect(x - lw / 2, 1, lw, lh);
+            g.setColor(new Color(224, 242, 254, 240));
+            g.drawString(lbl, x - lw / 2 + 3, 1 + fm.getAscent());
+        }
+        for (int y = step; y <= th - 24; y += step) {
+            g.setColor(new Color(56, 189, 248, 34));
             g.drawLine(0, y, tw, y);
-            // 顶部与左侧千分比刻度标签
-            String lbl = String.valueOf(n);
-            g.setColor(new Color(15, 23, 42, 165));
-            g.fillRect(x - 14, 1, 28, 14);
-            g.fillRect(1, y - 7, 28, 14);
-            g.setColor(new Color(224, 242, 254, 235));
-            g.drawString(lbl, x - 11, 12);
-            g.drawString(lbl, 3, y + 4);
+            String lbl = String.valueOf(y);
+            int lw = fm.stringWidth(lbl) + 6;
+            int lh = fm.getHeight();
+            g.setColor(new Color(15, 23, 42, 170));
+            g.fillRect(1, y - lh / 2, lw, lh);
+            g.setColor(new Color(224, 242, 254, 240));
+            g.drawString(lbl, 4, y - lh / 2 + fm.getAscent());
         }
     }
 

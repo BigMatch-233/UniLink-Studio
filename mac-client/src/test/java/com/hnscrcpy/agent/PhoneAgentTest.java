@@ -278,22 +278,23 @@ class PhoneAgentTest {
                 com.hnscrcpy.device.DevicePlatform.ANDROID);
         var tk = new PhoneAgentToolkit(() -> List.of(dev), () -> dev, fakeAdb, null, null);
 
-        // 模拟右侧实时监控输出 720x1600 画面（浅色非全黑）
-        java.awt.image.BufferedImage liveFrame = new java.awt.image.BufferedImage(720, 1600,
+        // 模拟右侧实时监控输出 568x1262 画面（浅色非全黑），统一缩放为 720x1600 发给 VLM
+        java.awt.image.BufferedImage liveFrame = new java.awt.image.BufferedImage(568, 1262,
                 java.awt.image.BufferedImage.TYPE_INT_RGB);
         java.awt.Graphics2D g = liveFrame.createGraphics();
         g.setColor(new java.awt.Color(240, 245, 255));
-        g.fillRect(0, 0, 720, 1600);
+        g.fillRect(0, 0, 568, 1262);
         g.dispose();
         tk.setLiveFrameProvider(d -> liveFrame);
 
         PhoneAgentToolkit.ToolResult r1 = tk.executeTool("phone_observe", Map.of());
         assertThat(r1.ok()).isTrue();
         assertThat(r1.hasImage()).isTrue();
-        assertThat(r1.text()).contains("实时监控零延迟直采");
-        // 物理坐标空间保持 1440x3200，不会被 720x1600 视频流污染导致点击偏移
+        assertThat(r1.text()).contains("实时监控零延迟直采").contains("720x1600");
+        // 物理坐标空间保持 1440x3200，发给 VLM 的图片像素空间精确为 720x1600
         assertThat(r1.origW()).isEqualTo(1440);
         assertThat(r1.origH()).isEqualTo(3200);
+        assertThat(tk.lastSentSize(dev)).containsExactly(720, 1600);
         assertThat(executedCmds).noneMatch(c -> c.contains("screencap"));
 
         // 首次 uiautomator 返回空后触发短冷却：第二次 phone_observe 直接 0 shell 耗时直采实时帧
@@ -303,8 +304,10 @@ class PhoneAgentTest {
         assertThat(r2.hasImage()).isTrue();
         assertThat(executedCmds).hasSize(cmdCountAfterFirst);
 
-        // 验证点击归一化坐标 (500, 500) 依然精准映射到物理 (720, 1600)
-        tk.executeTool("phone_tap", Map.of("x", 500, "y", 500));
+        // 验证图片像素坐标 (360, 800) 和搜索按钮 (620, 175) 精确 2:1 映射到物理 (720, 1600) 和 (1240, 350)
+        tk.executeTool("phone_tap", Map.of("x", 360, "y", 800));
         assertThat(executedCmds).anyMatch(c -> c.contains("input tap 720 1600"));
+        tk.executeTool("phone_tap", Map.of("x", 620, "y", 175));
+        assertThat(executedCmds).anyMatch(c -> c.contains("input tap 1240 350"));
     }
 }
