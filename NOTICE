@@ -1,0 +1,41 @@
+UniLink Studio
+Copyright 2026 BigMatch-233 (https://github.com/BigMatch-233/UniLink-Studio)
+
+This product includes software and derivative works from the following projects:
+
+1. hnscrcpy
+   Copyright 2026 taxiao (https://github.com/taxiao213/hnscrcpy)
+   Licensed under the Apache License, Version 2.0.
+   The desktop client in `mac-client/` builds upon the HarmonyOS mirroring,
+   H.264 decoding, and input forwarding core of hnscrcpy, with substantial
+   modifications and additions including Android wireless ADB & scrcpy v3.1
+   support, virtual-display multi-app windows, audio-only mode, wireless
+   gallery & file manager, notification/OTP/clipboard sync, real-time
+   hardware monitor, Geek Lab 2.0, built-in AI phone copilot & local MCP
+   server, macOS media/tray integration, and Windows x64 support.
+
+2. scrcpy (scrcpy-server v3.1)
+   Copyright (C) 2018 Genymobile
+   Copyright (C) 2018-2025 Romain Vimont
+   https://github.com/Genymobile/scrcpy
+   Licensed under the Apache License, Version 2.0.
+
+3. Android SDK Platform-Tools (adb)
+   Copyright (C) The Android Open Source Project / Google LLC
+   https://developer.android.com/tools/releases/platform-tools
+   Licensed under the Apache License, Version 2.0.
+
+4. jmScrcpy Audio Capture (subdirectory `phone-audio-hap/`)
+   Copyright 2026 jmScrcpy Project (https://github.com/obeiipcom/jmScrcpy)
+   Separately licensed under Business Source License 1.1 (non-commercial).
+   See `phone-audio-hap/LICENSE` for full license terms.
+
+5. Inspired by open-source community projects:
+   - gjgjxweb (https://github.com/CzJam/gjgjxweb) — inspiration for the
+     module design of Geek Lab 2.0 (玩机实验室).
+   - Model Context Protocol (MCP) & Hermes Agent ecosystem — inspiration
+     for the built-in AI Copilot and local MCP gateway.
+
+For complete third-party library licenses and proprietary component
+disclaimers (including FFmpeg LGPL-3.0, OpenJFX GPLv2+CE, and Huawei
+hosScrcpy / hdc notices), please read `THIRD-PARTY-NOTICES.md`.
