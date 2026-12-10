@@ -124,6 +124,10 @@ public final class AiAssistantPane extends VBox {
         this.mcpServer = new LocalMcpServer(toolkit, config.mcpPort(), config.mcpToken());
         this.floatingWindow = new AiCopilotWindow(config, toolkit, engine, mcpServer, adb, hdc, tweaks);
         this.liveScreenPane = new EmbeddedPhoneScreenPane(deviceCombo::getValue, adb, hdc, tweaks, this::setStatus);
+        this.toolkit.setLiveFrameProvider(device -> {
+            java.awt.image.BufferedImage live = floatingWindow.captureLiveFrame(device);
+            return live != null ? live : liveScreenPane.captureLiveFrame(device);
+        });
 
         engine.setUiListener(ev -> Platform.runLater(() -> handleAgentEvent(ev)));
         engine.setSensitiveConfirmer((toolName, args) -> floatingWindow.isShowing()

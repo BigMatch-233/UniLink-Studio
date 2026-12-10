@@ -259,4 +259,52 @@ class PhoneAgentTest {
         assertThat(matched.cx()).isEqualTo(1280);
         assertThat(matched.cy()).isEqualTo(480);
     }
+
+    @Test
+    @DisplayName("PhoneAgentToolkit captures live monitor frame directly with zero screencap and preserves physical dimensions")
+    void toolkit_prefersLiveMonitorFrameAndPreservesPhysicalCoords() {
+        List<String> executedCmds = new java.util.ArrayList<>();
+        com.hnscrcpy.device.AdbClient fakeAdb = new com.hnscrcpy.device.AdbClient(
+                Path.of("/opt/adb"),
+                (cmd, timeout) -> {
+                    String joined = String.join(" ", cmd);
+                    executedCmds.add(joined);
+                    if (joined.contains("wm size")) {
+                        return new com.hnscrcpy.util.ProcessRunner.Result(0, "Physical size: 1440x3200\n", "", false, 5);
+                    }
+                    return new com.hnscrcpy.util.ProcessRunner.Result(0, "", "", false, 5);
+                });
+        var dev = new com.hnscrcpy.device.DeviceInfo("SN_LIVE", "Redmi K60", "Android 15",
+                com.hnscrcpy.device.DevicePlatform.ANDROID);
+        var tk = new PhoneAgentToolkit(() -> List.of(dev), () -> dev, fakeAdb, null, null);
+
+        // 模拟右侧实时监控输出 720x1600 画面（浅色非全黑）
+        java.awt.image.BufferedImage liveFrame = new java.awt.image.BufferedImage(720, 1600,
+                java.awt.image.BufferedImage.TYPE_INT_RGB);
+        java.awt.Graphics2D g = liveFrame.createGraphics();
+        g.setColor(new java.awt.Color(240, 245, 255));
+        g.fillRect(0, 0, 720, 1600);
+        g.dispose();
+        tk.setLiveFrameProvider(d -> liveFrame);
+
+        PhoneAgentToolkit.ToolResult r1 = tk.executeTool("phone_observe", Map.of());
+        assertThat(r1.ok()).isTrue();
+        assertThat(r1.hasImage()).isTrue();
+        assertThat(r1.text()).contains("实时监控零延迟直采");
+        // 物理坐标空间保持 1440x3200，不会被 720x1600 视频流污染导致点击偏移
+        assertThat(r1.origW()).isEqualTo(1440);
+        assertThat(r1.origH()).isEqualTo(3200);
+        assertThat(executedCmds).noneMatch(c -> c.contains("screencap"));
+
+        // 首次 uiautomator 返回空后触发短冷却：第二次 phone_observe 直接 0 shell 耗时直采实时帧
+        int cmdCountAfterFirst = executedCmds.size();
+        PhoneAgentToolkit.ToolResult r2 = tk.executeTool("phone_observe", Map.of());
+        assertThat(r2.ok()).isTrue();
+        assertThat(r2.hasImage()).isTrue();
+        assertThat(executedCmds).hasSize(cmdCountAfterFirst);
+
+        // 验证点击归一化坐标 (500, 500) 依然精准映射到物理 (720, 1600)
+        tk.executeTool("phone_tap", Map.of("x", 500, "y", 500));
+        assertThat(executedCmds).anyMatch(c -> c.contains("input tap 720 1600"));
+    }
 }

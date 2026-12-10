@@ -123,6 +123,7 @@ public final class AiCopilotWindow {
     private final ComboBox<DeviceInfo> deviceMiniPicker = new ComboBox<>();
 
     private volatile RemoteMirrorSession mirrorSession;
+    private volatile FrameRenderer activeRenderer;
     private volatile String connectedSerial;
     private volatile int devicePhysW = 1080;
     private volatile int devicePhysH = 2400;
@@ -452,6 +453,15 @@ public final class AiCopilotWindow {
         return activeDevice;
     }
 
+    /** 零延迟抓取悬浮联控窗右侧 60 FPS 实时画面最新帧（未连接或设备不匹配时返回 null）。 */
+    public java.awt.image.BufferedImage captureLiveFrame(DeviceInfo target) {
+        FrameRenderer r = activeRenderer;
+        if (target == null || r == null || mirrorSession == null || !target.serial().equals(connectedSerial)) {
+            return null;
+        }
+        return r.snapshotCurrentFrame();
+    }
+
     public void dispose() {
         disposed.set(true);
         disconnectMirror();
@@ -706,6 +716,7 @@ public final class AiCopilotWindow {
                     return;
                 }
                 mirrorSession = s;
+                activeRenderer = renderer;
                 connectedSerial = d.serial();
                 RemoteMirrorSession finalS = s;
                 Platform.runLater(() -> {
@@ -745,6 +756,7 @@ public final class AiCopilotWindow {
     private void disconnectMirrorInternal() {
         RemoteMirrorSession s = mirrorSession;
         mirrorSession = null;
+        activeRenderer = null;
         connectedSerial = null;
         if (s != null) {
             Thread c = new Thread(() -> { try { s.close(); } catch (Exception ignored) {} }, "copilot-mirror-close");

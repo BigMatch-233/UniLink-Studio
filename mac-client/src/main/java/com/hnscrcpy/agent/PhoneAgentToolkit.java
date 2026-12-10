@@ -116,6 +116,10 @@ public final class PhoneAgentToolkit {
     // 缓存每台设备的真实物理分辨率与最新一次 SoM 编号控件表
     private final Map<String, int[]> physSizeCache = new ConcurrentHashMap<>();
     private final Map<String, List<UiElement>> observedElementsCache = new ConcurrentHashMap<>();
+    // 动态动画页 uiautomator 超时冷却（避免每轮白等 2~3 秒）
+    private final Map<String, Long> uiDumpCooldownUntilMs = new ConcurrentHashMap<>();
+    private static final long UI_DUMP_COOLDOWN_MS = 12_000L;
+    private volatile Function<DeviceInfo, BufferedImage> liveFrameProvider;
 
     public PhoneAgentToolkit(Supplier<List<DeviceInfo>> devicesSupplier,
                              Supplier<DeviceInfo> activeDeviceSupplier,
@@ -130,6 +134,11 @@ public final class PhoneAgentToolkit {
     public void setAllowShellTool(boolean allow) { this.allowShellTool = allow; }
     public boolean isAllowShellTool() { return allowShellTool; }
     public void setCompositeTaskHandler(Function<String, ToolResult> handler) { this.compositeTaskHandler = handler; }
+
+    /** 注入右侧实时监控零延迟取帧回调：优先直接抓实时监控帧，做到「监控见即 AI 见」且免 ADB 截屏耗时。 */
+    public void setLiveFrameProvider(Function<DeviceInfo, BufferedImage> provider) {
+        this.liveFrameProvider = provider;
+    }
 
     public DeviceInfo activeDevice() {
         DeviceInfo d = activeDeviceSupplier != null ? activeDeviceSupplier.get() : null;
@@ -296,19 +305,36 @@ public final class PhoneAgentToolkit {
 
     private ToolResult execScreenshot(DeviceInfo d, boolean withSoM) {
         try {
+            // 1. 优先零延迟直采右侧 60 FPS 实时监控画面（<10ms，且与实时监控 100% 一致）
+            BufferedImage liveImg = tryCaptureLiveFrame(d);
+            if (liveImg != null && !isMostlyBlack(liveImg)) {
+                int[] phys = resolvePhysicalSizeMatchingOrientation(d, liveImg.getWidth(), liveImg.getHeight());
+                int origW = phys[0];
+                int origH = phys[1];
+                List<UiElement> elements = List.of();
+                if (withSoM && d.isAndroid() && adb != null) {
+                    elements = tryDumpUiElementsAdaptive(d, origW, origH);
+                }
+                String b64 = encodeAnnotatedJpeg(liveImg, 1080, 0.82f, withSoM ? elements : List.of(), origW, origH);
+                return buildObserveResult(withSoM, elements, b64, origW, origH, true);
+            }
+
+            // 2. 未开启实时监控（或监控首帧全黑）时，回退 ADB screencap / HDC snapshot_display
             Path tmp = Files.createTempFile("unilink-agent-cap-", d.isAndroid() ? ".png" : ".jpeg");
             try {
                 List<UiElement> elements = List.of();
+                boolean attemptedUiDump = false;
                 if (d.isAndroid()) {
                     if (adb == null) return ToolResult.err("ADB 不可用");
                     String remote = "/data/local/tmp/unilink_agent_cap.png";
-                    if (withSoM) {
-                        // 先确保截屏成功，再限时 3 秒尝试导出压缩 UI 树（防止美团/抖音动态动画卡死 uiautomator）
+                    if (withSoM && !isUiDumpInCooldown(d.serial())) {
+                        attemptedUiDump = true;
+                        // 先确保截屏成功，再限时 2 秒尝试导出压缩 UI 树（防止美团/大众点评/抖音动态动画卡死 uiautomator）
                         String xml = adb.shell(d.serial(),
                                 "screencap -p " + remote
                                         + "; rm -f /data/local/tmp/unilink_ui.xml"
-                                        + "; timeout 3 uiautomator dump --compressed /data/local/tmp/unilink_ui.xml >/dev/null 2>&1"
-                                        + "; [ -f /data/local/tmp/unilink_ui.xml ] && cat /data/local/tmp/unilink_ui.xml", 10);
+                                        + "; timeout 2 uiautomator dump --compressed /data/local/tmp/unilink_ui.xml >/dev/null 2>&1"
+                                        + "; [ -f /data/local/tmp/unilink_ui.xml ] && cat /data/local/tmp/unilink_ui.xml", 8);
                         elements = parseCompactUiXml(xml, 75);
                     } else {
                         adb.shell(d.serial(), "screencap -p " + remote, 10);
@@ -333,6 +359,9 @@ public final class PhoneAgentToolkit {
                 if (withSoM) {
                     elements = filterReasonableElements(elements, origW, origH);
                     observedElementsCache.put(d.serial(), elements);
+                    if (attemptedUiDump) {
+                        noteUiDumpOutcome(d.serial(), !elements.isEmpty());
+                    }
                 }
 
                 boolean blackScreen = isMostlyBlack(img);
@@ -343,23 +372,78 @@ public final class PhoneAgentToolkit {
                             "⚠ 检测到全黑画面（可能处于锁屏或银行/支付 FLAG_SECURE 安全页面，请唤醒或人工接管）",
                             b64, origW, origH);
                 }
-                if (withSoM && !elements.isEmpty()) {
-                    List<Map<String, Object>> table = elements.stream()
-                            .map(el -> el.toNormalizedMap(origW, origH)).toList();
-                    String payload = MiniJson.stringify(Map.of(
-                            "note", "截屏已叠加 [id] 编号与 0~1000 边缘标尺。点击编号请直接用 phone_tap_element(id)（0误差）；若无编号请对照标尺用 phone_tap(x,y) 传入 0~1000 归一化坐标。",
-                            "element_count", table.size(),
-                            "elements", table));
-                    return new ToolResult(true, payload, b64, origW, origH);
-                }
-                String note = "截屏成功（已叠加 0~1000 边缘刻度标尺）。请务必使用 0~1000 归一化坐标调用 phone_tap / phone_swipe，切勿填物理像素。";
-                return new ToolResult(true, note, b64, origW, origH);
+                return buildObserveResult(withSoM, elements, b64, origW, origH, false);
             } finally {
                 Files.deleteIfExists(tmp);
             }
         } catch (Exception e) {
             return ToolResult.err("感知截屏异常: " + e.getMessage());
         }
+    }
+
+    private BufferedImage tryCaptureLiveFrame(DeviceInfo d) {
+        Function<DeviceInfo, BufferedImage> provider = liveFrameProvider;
+        if (provider == null) return null;
+        try {
+            BufferedImage img = provider.apply(d);
+            return (img != null && img.getWidth() > 0 && img.getHeight() > 0) ? img : null;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private int[] resolvePhysicalSizeMatchingOrientation(DeviceInfo d, int frameW, int frameH) {
+        int[] phys = resolvePhysicalSize(d);
+        int pw = phys[0], ph = phys[1];
+        boolean frameLandscape = frameW > frameH;
+        boolean physLandscape = pw > ph;
+        return frameLandscape != physLandscape ? new int[]{ph, pw} : new int[]{pw, ph};
+    }
+
+    private boolean isUiDumpInCooldown(String serial) {
+        Long until = uiDumpCooldownUntilMs.get(serial);
+        return until != null && System.currentTimeMillis() < until;
+    }
+
+    private void noteUiDumpOutcome(String serial, boolean hasElements) {
+        if (hasElements) {
+            uiDumpCooldownUntilMs.remove(serial);
+        } else {
+            uiDumpCooldownUntilMs.put(serial, System.currentTimeMillis() + UI_DUMP_COOLDOWN_MS);
+        }
+    }
+
+    private List<UiElement> tryDumpUiElementsAdaptive(DeviceInfo d, int origW, int origH) {
+        if (isUiDumpInCooldown(d.serial())) {
+            observedElementsCache.put(d.serial(), List.of());
+            return List.of();
+        }
+        String xml = adb.shell(d.serial(),
+                "rm -f /data/local/tmp/unilink_ui.xml"
+                        + "; timeout 2 uiautomator dump --compressed /data/local/tmp/unilink_ui.xml >/dev/null 2>&1"
+                        + "; [ -f /data/local/tmp/unilink_ui.xml ] && cat /data/local/tmp/unilink_ui.xml", 5);
+        List<UiElement> elements = filterReasonableElements(parseCompactUiXml(xml, 75), origW, origH);
+        observedElementsCache.put(d.serial(), elements);
+        noteUiDumpOutcome(d.serial(), !elements.isEmpty());
+        return elements;
+    }
+
+    private ToolResult buildObserveResult(boolean withSoM, List<UiElement> elements,
+                                          String b64, int origW, int origH, boolean fromLiveStream) {
+        String sourceTag = fromLiveStream ? "（实时监控零延迟直采）" : "";
+        if (withSoM && !elements.isEmpty()) {
+            List<Map<String, Object>> table = elements.stream()
+                    .map(el -> el.toNormalizedMap(origW, origH)).toList();
+            String payload = MiniJson.stringify(Map.of(
+                    "note", "截屏已叠加 [id] 编号与 0~1000 边缘标尺" + sourceTag
+                            + "。点击编号请直接用 phone_tap_element(id)（0误差）；若无编号请对照标尺用 phone_tap(x,y) 传入 0~1000 归一化坐标。",
+                    "source", fromLiveStream ? "live_mirror" : "adb_screencap",
+                    "element_count", table.size(),
+                    "elements", table));
+            return new ToolResult(true, payload, b64, origW, origH);
+        }
+        String note = "截屏成功" + sourceTag + "（已叠加 0~1000 边缘刻度标尺）。请务必使用 0~1000 归一化坐标调用 phone_tap / phone_swipe，切勿填物理像素。";
+        return new ToolResult(true, note, b64, origW, origH);
     }
 
     private ToolResult execTapElement(DeviceInfo d, int id) {
@@ -384,9 +468,11 @@ public final class PhoneAgentToolkit {
     private ToolResult execTapText(DeviceInfo d, String text, int matchIndex) {
         if (!d.isAndroid() || adb == null) return ToolResult.err("按文字直点仅支持 Android");
         if (text == null || text.isBlank()) return ToolResult.err("目标文字不能为空");
-        // 每次拉取最新 UI 树确保零过期
+        // 每次限时 3 秒拉取最新压缩 UI 树，避免动态动画页卡死 10 秒
         String xml = adb.shell(d.serial(),
-                "uiautomator dump /data/local/tmp/unilink_ui.xml >/dev/null 2>&1 && cat /data/local/tmp/unilink_ui.xml", 10);
+                "rm -f /data/local/tmp/unilink_ui.xml"
+                        + "; timeout 3 uiautomator dump --compressed /data/local/tmp/unilink_ui.xml >/dev/null 2>&1"
+                        + "; [ -f /data/local/tmp/unilink_ui.xml ] && cat /data/local/tmp/unilink_ui.xml", 6);
         int[] wh = resolvePhysicalSize(d);
         List<UiElement> list = filterReasonableElements(parseCompactUiXml(xml, 100), wh[0], wh[1]);
         if (!list.isEmpty()) observedElementsCache.put(d.serial(), list);

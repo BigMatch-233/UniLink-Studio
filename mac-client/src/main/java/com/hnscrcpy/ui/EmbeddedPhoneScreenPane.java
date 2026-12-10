@@ -59,6 +59,7 @@ public final class EmbeddedPhoneScreenPane extends VBox {
     private volatile int devicePhysH = 2400;
 
     private volatile RemoteMirrorSession session;
+    private volatile FrameRenderer activeRenderer;
     private volatile String connectedSerial;
     private final AtomicBoolean connecting = new AtomicBoolean(false);
 
@@ -157,6 +158,15 @@ public final class EmbeddedPhoneScreenPane extends VBox {
         return session != null;
     }
 
+    /** 零延迟抓取当前实时画面最新帧（供 AI 助手直接复用，未连接或设备不匹配时返回 null）。 */
+    public java.awt.image.BufferedImage captureLiveFrame(DeviceInfo target) {
+        FrameRenderer r = activeRenderer;
+        if (target == null || r == null || session == null || !target.serial().equals(connectedSerial)) {
+            return null;
+        }
+        return r.snapshotCurrentFrame();
+    }
+
     public void onDeviceChanged(DeviceInfo next) {
         if (session != null && (next == null || !next.serial().equals(connectedSerial))) {
             disconnect();
@@ -232,6 +242,7 @@ public final class EmbeddedPhoneScreenPane extends VBox {
                     return;
                 }
                 session = s;
+                activeRenderer = renderer;
                 connectedSerial = d.serial();
                 RemoteMirrorSession finalSession = s;
                 Platform.runLater(() -> {
@@ -277,6 +288,7 @@ public final class EmbeddedPhoneScreenPane extends VBox {
     private void disconnectInternal() {
         RemoteMirrorSession s = session;
         session = null;
+        activeRenderer = null;
         connectedSerial = null;
         if (s != null) {
             Thread closer = new Thread(() -> {
