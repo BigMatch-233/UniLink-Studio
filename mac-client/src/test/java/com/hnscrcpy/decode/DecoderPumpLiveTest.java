@@ -27,14 +27,18 @@ class DecoderPumpLiveTest {
         }
         List<byte[]> units = H264Decoder.splitAccessUnits(sample);
 
+        // 预热 JavaCPP FFmpeg 原生库解压与加载（Windows 首次解压 DLL 需数秒，避免挤掉有界队列里唯一的 IDR 首帧）
+        try (H264Decoder ignored = new H264Decoder(units.get(0))) {
+            // warmup only
+        }
+
         DecoderPump pump = new DecoderPump();
         pump.start();
         try {
-            // 按泵的消费节奏投喂，避免触发丢帧（突发灌入会按设计丢最旧）；
-            // 首包（SPS/PPS）后给足时间完成 FFmpeg 解码器懒初始化，避免 Windows CI 冷启动把 IDR 挤出有界队列
+            // 按泵的消费节奏投喂，避免触发丢帧（突发灌入会按设计丢最旧）
             for (int i = 0; i < units.size(); i++) {
                 pump.onH264Frame(units.get(i));
-                Thread.sleep(i == 0 ? 1000 : 50);
+                Thread.sleep(i == 0 ? 150 : 40);
             }
             long deadline = System.currentTimeMillis() + 15000;
             while (pump.decodedCount() < units.size() - 4 && System.currentTimeMillis() < deadline) {
