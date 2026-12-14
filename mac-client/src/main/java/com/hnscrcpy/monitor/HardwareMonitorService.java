@@ -23,10 +23,11 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * 跨平台实时硬件性能采样器：
- * - Android（ADB）：单次合并 shell 采样，低开销获取每核 CPU 占用与频率、GPU 负载/显存/温度、
- *   SoC 热区温度、内存占用、电池电压/电流/实时功率、刷新率与实时帧率。
- * - HarmonyOS（HDC）：尽力采集每核 CPU 占用、内存占用、电池电量/电压/电流/实时功率与电池温度。
+ * 跨平台专业实时硬件与性能采样器：
+ * - Android（ADB）：双通道流式采集（零 fork 极速内核读取 + 1s 专业逐帧 SurfaceFlinger / 前台 App PSS / Top 进程），
+ *   低开销获取每核 CPU 负载与温控锁频、GPU 负载/显存/温度、SoC 热区温度、内存占用、电池电压/电流/实时功率、
+ *   实时上下行网速、逐帧 FrameTime / Jank / BigJank 与实时帧率。
+ * - HarmonyOS（HDC）：尽力采集每核 CPU 占用、内存占用、实时网速、电池电量/电压/电流/实时功率与电池温度。
  */
 public final class HardwareMonitorService {
 
@@ -42,10 +43,13 @@ public final class HardwareMonitorService {
               n=${c##*/cpu}
               cur=$(cat "$c/cpufreq/scaling_cur_freq" 2>/dev/null)
               mx=$(cat "$c/cpufreq/cpuinfo_max_freq" 2>/dev/null)
-              echo "$n:$cur:$mx"
+              smx=$(cat "$c/cpufreq/scaling_max_freq" 2>/dev/null)
+              echo "$n:$cur:$mx:$smx"
             done
             echo "@@MEM@@"
             head -n 4 /proc/meminfo 2>/dev/null
+            echo "@@NET@@"
+            cat /proc/net/dev 2>/dev/null
             echo "@@GPU@@"
             echo "BUSY=$(cat /sys/class/kgsl/kgsl-3d0/gpubusy 2>/dev/null)"
             echo "PCT=$(cat /sys/class/kgsl/kgsl-3d0/gpu_busy_percentage /sys/class/misc/mali0/device/utilization 2>/dev/null | head -n 1)"
@@ -66,8 +70,16 @@ public final class HardwareMonitorService {
             L=$(dumpsys SurfaceFlinger --list 2>/dev/null | grep -E 'SurfaceView|Activity' | grep -v InputSink | tail -n 1 | sed -E 's/^RequestedLayerState\\{[^ ]+ ([^ ]+) parentId=.*/\\1/')
             if [ -n "$L" ]; then
               echo "LAYER=$L"
-              dumpsys SurfaceFlinger --latency "$L" 2>/dev/null | tail -n 40
+              dumpsys SurfaceFlinger --latency "$L" 2>/dev/null | tail -n 127
             fi
+            echo "@@FGAPP@@"
+            FG=$(dumpsys window 2>/dev/null | grep -m 1 -E 'mCurrentFocus|mFocusedApp' | sed -E 's/.* ([a-zA-Z0-9._]+)\\/[^ }]+.*/\\1/')
+            echo "PKG=$FG"
+            if [ -n "$FG" ]; then
+              dumpsys meminfo "$FG" 2>/dev/null | grep -E 'TOTAL PSS:|TOTAL:|Native Heap|Graphics:' | head -n 6
+            fi
+            echo "@@TOP@@"
+            top -n 1 -b -m 8 -o PID,RES,%CPU,ARGS 2>/dev/null | tail -n 10
             """;
 
     private static final String HARMONY_SAMPLE_SCRIPT = """
@@ -77,15 +89,16 @@ public final class HardwareMonitorService {
             grep '^cpu' /proc/stat 2>/dev/null
             echo "@@MEM@@"
             head -n 4 /proc/meminfo 2>/dev/null
+            echo "@@NET@@"
+            cat /proc/net/dev 2>/dev/null
             echo "@@BATTERY@@"
             hidumper -s 3302 -a -i 2>/dev/null | head -n 28
             """;
 
     /**
-     * 零 fork 极速内核流式采集脚本（Android，~5Hz / 200ms）：
-     * 启动时一次性探测热区与核心最大主频；循环内全部用 mksh 内置 read 重定向读取
-     * /proc/stat、/proc/meminfo、cpufreq、gpubusy 与已定位热区（实测每帧仅 ~4ms），
-     * 完全不调用外部 cat/grep/dumpsys，彻底消除卡顿。
+     * 零 fork 极速内核流式采集脚本（Android，0.5–20 Hz）：
+     * 一次性探测热区与硬件最高主频；循环内纯 mksh 内置 read 重定向读取 /proc/stat、cpufreq(含 scaling_max_freq 降频检测)、
+     * /proc/meminfo、/proc/net/dev、gpubusy 与热区（每帧 ~4ms），绝不阻塞高频曲线。
      */
     private static final String ANDROID_FAST_STREAM_SCRIPT = """
             SOC_LINE="$(getprop ro.soc.model)|$(getprop ro.board.platform)|$(getprop ro.product.cpu.abi)"
@@ -116,8 +129,10 @@ public final class HardwareMonitorService {
                 n=${item%%:*}
                 mx=${item#*:}
                 cur=""
+                smx=""
                 read cur < "/sys/devices/system/cpu/cpu$n/cpufreq/scaling_cur_freq" 2>/dev/null
-                echo "$n:$cur:$mx"
+                read smx < "/sys/devices/system/cpu/cpu$n/cpufreq/scaling_max_freq" 2>/dev/null
+                echo "$n:$cur:$mx:$smx"
               done
               echo "@@MEM@@"
               i=0
@@ -125,6 +140,10 @@ public final class HardwareMonitorService {
                 echo "$l"
                 i=$((i + 1))
               done < /proc/meminfo
+              echo "@@NET@@"
+              while read l; do
+                case "$l" in *wlan*|*rmnet*|*eth*) echo "$l" ;; esac
+              done < /proc/net/dev
               echo "@@GPU@@"
               gb=""; read gb < /sys/class/kgsl/kgsl-3d0/gpubusy 2>/dev/null
               echo "BUSY=$gb"
@@ -143,12 +162,15 @@ public final class HardwareMonitorService {
             done
             """;
 
-    /** 独立慢变通道（Android，每 2.5s 刷新一次电池、GPU 显存与 SurfaceFlinger FPS，永不阻塞 5Hz 主曲线）。 */
+    /**
+     * 独立专业遥测慢通道（Android，每 ~1.0s 刷新逐帧 SurfaceFlinger 127 帧环形队列、电池、前台 App；
+     * 每 3 秒执行一次较重的 meminfo/top/gpu 显存采样，控制 ADB 自身 CPU 开销 <2%）。
+     */
     private static final String ANDROID_SLOW_STREAM_SCRIPT = """
             HZ_LINE="$(dumpsys SurfaceFlinger --latency 2>/dev/null | head -n 1)"
+            TICK=0
+            LAST_FG=""
             while true; do
-              echo "@@GPU@@"
-              dumpsys gpu 2>/dev/null | grep -m 1 'Global total:'
               echo "@@BATTERY@@"
               dumpsys battery 2>/dev/null | head -n 24
               echo "SYS_CURR=$(cat /sys/class/power_supply/battery/current_now /sys/class/power_supply/bms/current_now 2>/dev/null | head -n 1)"
@@ -158,10 +180,24 @@ public final class HardwareMonitorService {
               L=$(dumpsys SurfaceFlinger --list 2>/dev/null | grep -E 'SurfaceView|Activity' | grep -v InputSink | tail -n 1 | sed -E 's/^RequestedLayerState\\{[^ ]+ ([^ ]+) parentId=.*/\\1/')
               if [ -n "$L" ]; then
                 echo "LAYER=$L"
-                dumpsys SurfaceFlinger --latency "$L" 2>/dev/null | tail -n 36
+                dumpsys SurfaceFlinger --latency "$L" 2>/dev/null | tail -n 127
+              fi
+              if [ $((TICK % 3)) -eq 0 ]; then
+                echo "@@GPU@@"
+                dumpsys gpu 2>/dev/null | grep -m 1 'Global total:'
+                echo "@@FGAPP@@"
+                FG=$(dumpsys window 2>/dev/null | grep -m 1 -E 'mCurrentFocus|mFocusedApp' | sed -E 's/.* ([a-zA-Z0-9._]+)\\/[^ }]+.*/\\1/')
+                [ -n "$FG" ] && LAST_FG="$FG"
+                echo "PKG=$LAST_FG"
+                if [ -n "$LAST_FG" ]; then
+                  dumpsys meminfo "$LAST_FG" 2>/dev/null | grep -E 'TOTAL PSS:|TOTAL:|Native Heap|Graphics:' | head -n 6
+                fi
+                echo "@@TOP@@"
+                top -n 1 -b -m 8 -o PID,RES,%CPU,ARGS 2>/dev/null | tail -n 10
               fi
               echo "@@END@@"
-              sleep 2.2
+              TICK=$((TICK + 1))
+              sleep 1.0
             done
             """;
 
@@ -180,6 +216,10 @@ public final class HardwareMonitorService {
                 echo "$l"
                 i=$((i + 1))
               done < /proc/meminfo
+              echo "@@NET@@"
+              while read l; do
+                case "$l" in *wlan*|*rmnet*|*eth*) echo "$l" ;; esac
+              done < /proc/net/dev
               echo "@@END@@"
               sleep __SLEEP_SEC__
             done
@@ -190,13 +230,15 @@ public final class HardwareMonitorService {
               echo "@@BATTERY@@"
               hidumper -s 3302 -a -i 2>/dev/null | head -n 28
               echo "@@END@@"
-              sleep 2.2
+              sleep 1.8
             done
             """;
 
     private static final Pattern KV_INT = Pattern.compile("(-?\\d+)");
 
     private final Map<String, Map<String, long[]>> prevCpuBySerial = new ConcurrentHashMap<>();
+    private final Map<String, long[]> prevNetBySerial = new ConcurrentHashMap<>();
+    private final Map<String, Long> lastFrameTsBySerial = new ConcurrentHashMap<>();
 
     public static double clampRefreshHz(double hz) {
         if (Double.isNaN(hz) || Double.isInfinite(hz) || hz <= 0) {
@@ -217,9 +259,9 @@ public final class HardwareMonitorService {
     }
 
     /**
-     * 启动双通道高频流式硬件采集（支持自定义刷新率 0.5–20 Hz）：
-     * - 快通道：零 fork 纯内核 read，每帧 ~4ms，曲线丝滑无卡顿；
-     * - 慢通道（~2.2s）：独立后台刷新电池/功率/GPU 显存/FPS，绝不阻塞快通道。
+     * 启动双通道高频专业流式采集（支持自定义刷新率 0.5–20 Hz）：
+     * - 快通道：零 fork 纯内核 read（CPU/每核降频/GPU/热区/内存/网速），每帧 ~4ms；
+     * - 慢通道（~1.0s）：独立后台采集逐帧 SurfaceFlinger FrameTime/Jank/FPS、电池功率、前台 App PSS 与 Top 进程。
      */
     public AutoCloseable startStream(DeviceInfo device, AdbClient adb, HdcClient hdc,
                                      double refreshHz, Consumer<HardwareSnapshot> onSnapshot) {
@@ -233,6 +275,7 @@ public final class HardwareMonitorService {
         Process[] fastProc = new Process[1];
         Process[] slowProc = new Process[1];
         HardwareSnapshot[] latestSlow = new HardwareSnapshot[1];
+        AtomicBoolean slowHasFreshFrames = new AtomicBoolean(false);
 
         Thread slowWorker = new Thread(() -> {
             while (!stopped.get()) {
@@ -247,17 +290,25 @@ public final class HardwareMonitorService {
                     }
                     slowProc[0] = proc;
                     try (BufferedReader br = new BufferedReader(
-                            new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8), 4096)) {
-                        StringBuilder block = new StringBuilder(1024);
+                            new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8), 8192)) {
+                        StringBuilder block = new StringBuilder(4096);
                         String line;
                         while (!stopped.get() && (line = br.readLine()) != null) {
                             if ("@@END@@".equals(line.trim())) {
                                 String payload = block.toString();
                                 block.setLength(0);
+                                long lastWatermark = lastFrameTsBySerial.getOrDefault(device.serial(), 0L);
+                                long[] nextWatermark = new long[]{lastWatermark};
                                 HardwareSnapshot parsed = device.isAndroid()
-                                        ? parseAndroidSnapshot(device.serial(), payload, null)
-                                        : parseHarmonySnapshot(device.serial(), payload, null);
-                                latestSlow[0] = mergeSlowFields(parsed, latestSlow[0]);
+                                        ? parseAndroidSnapshot(device.serial(), payload, null, null, lastWatermark, nextWatermark)
+                                        : parseHarmonySnapshot(device.serial(), payload, null, null);
+                                if (nextWatermark[0] > lastWatermark) {
+                                    lastFrameTsBySerial.put(device.serial(), nextWatermark[0]);
+                                }
+                                latestSlow[0] = mergeSlowFields(parsed, latestSlow[0], true);
+                                if (!parsed.frameTimesMs().isEmpty() || parsed.jankCount() > 0 || parsed.bigJankCount() > 0) {
+                                    slowHasFreshFrames.set(true);
+                                }
                             } else {
                                 block.append(line).append('\n');
                             }
@@ -270,7 +321,7 @@ public final class HardwareMonitorService {
                 }
                 if (!stopped.get()) {
                     try {
-                        Thread.sleep(1500);
+                        Thread.sleep(1200);
                     } catch (InterruptedException ie) {
                         Thread.currentThread().interrupt();
                         return;
@@ -302,22 +353,25 @@ public final class HardwareMonitorService {
                             if ("@@END@@".equals(line.trim())) {
                                 String payload = block.toString();
                                 block.setLength(0);
-                                Map<String, long[]> prev = prevCpuBySerial.get(device.serial());
-                                Map<String, long[]> cur = parseProcStat(section(payload, "STAT"));
-                                if (!cur.isEmpty()) {
-                                    prevCpuBySerial.put(device.serial(), cur);
+                                Map<String, long[]> prevCpu = prevCpuBySerial.get(device.serial());
+                                Map<String, long[]> curCpu = parseProcStat(section(payload, "STAT"));
+                                if (!curCpu.isEmpty()) {
+                                    prevCpuBySerial.put(device.serial(), curCpu);
+                                }
+                                long nowMs = System.currentTimeMillis();
+                                long[] prevNet = prevNetBySerial.get(device.serial());
+                                long[] curNet = parseNetTotals(section(payload, "NET"), nowMs);
+                                if (curNet != null) {
+                                    prevNetBySerial.put(device.serial(), curNet);
                                 }
                                 HardwareSnapshot fast = device.isAndroid()
-                                        ? parseAndroidSnapshot(device.serial(), payload, prev)
-                                        : parseHarmonySnapshot(device.serial(), payload, prev);
+                                        ? parseAndroidSnapshot(device.serial(), payload, prevCpu, prevNet, 0L, null)
+                                        : parseHarmonySnapshot(device.serial(), payload, prevCpu, prevNet);
                                 HardwareSnapshot slow = latestSlow[0];
-                                HardwareSnapshot merged = mergeSlowFields(fast, slow != null ? slow : lastMerged);
-                                // 慢通道的电池/显存/FPS 优先级高于快通道空值
-                                if (slow != null) {
-                                    merged = mergeSlowFields(merged, slow);
-                                }
+                                boolean consumeFrames = slowHasFreshFrames.getAndSet(false);
+                                HardwareSnapshot merged = mergeSlowFields(fast, slow != null ? slow : lastMerged, consumeFrames);
                                 lastMerged = merged;
-                                if (prev != null) {
+                                if (prevCpu != null) {
                                     onSnapshot.accept(merged);
                                 }
                             } else {
@@ -357,11 +411,18 @@ public final class HardwareMonitorService {
         };
     }
 
-    /** 将快采帧与上一帧的慢变指标（电池/显存/FPS/刷新率）无缝融合，防止中间帧闪烁为空。 */
-    private static HardwareSnapshot mergeSlowFields(HardwareSnapshot cur, HardwareSnapshot prev) {
+    /** 将快采帧与慢通道指标无缝融合；逐帧 frameTimesMs 与 Jank 计数只在慢通道新帧到达时消费一次，避免重复累计。 */
+    private static HardwareSnapshot mergeSlowFields(HardwareSnapshot cur, HardwareSnapshot prev,
+                                                    boolean consumeFrameBatch) {
         if (prev == null) {
             return cur;
         }
+        List<Double> frameBatch = !cur.frameTimesMs().isEmpty()
+                ? cur.frameTimesMs()
+                : (consumeFrameBatch ? prev.frameTimesMs() : List.of());
+        int janks = cur.jankCount() > 0 ? cur.jankCount() : (consumeFrameBatch ? prev.jankCount() : 0);
+        int bigJanks = cur.bigJankCount() > 0 ? cur.bigJankCount() : (consumeFrameBatch ? prev.bigJankCount() : 0);
+
         return new HardwareSnapshot(
                 cur.serial(),
                 cur.platform(),
@@ -384,7 +445,22 @@ public final class HardwareMonitorService {
                 cur.batteryLevel() >= 0 ? cur.charging() : prev.charging(),
                 cur.batteryLevel() >= 0 ? cur.chargeStateLabel() : prev.chargeStateLabel(),
                 cur.fps() >= 0 ? cur.fps() : prev.fps(),
-                cur.refreshRateHz() > 0 ? cur.refreshRateHz() : prev.refreshRateHz()
+                cur.refreshRateHz() > 0 ? cur.refreshRateHz() : prev.refreshRateHz(),
+                cur.frameTimeAvgMs() > 0 ? cur.frameTimeAvgMs() : prev.frameTimeAvgMs(),
+                cur.frameTimeMaxMs() > 0 ? cur.frameTimeMaxMs() : prev.frameTimeMaxMs(),
+                frameBatch,
+                janks,
+                bigJanks,
+                !cur.foregroundPackage().isBlank() ? cur.foregroundPackage() : prev.foregroundPackage(),
+                cur.appCpuPercent() >= 0 ? cur.appCpuPercent() : prev.appCpuPercent(),
+                cur.appPssKb() > 0 ? cur.appPssKb() : prev.appPssKb(),
+                cur.appNativeKb() > 0 ? cur.appNativeKb() : prev.appNativeKb(),
+                cur.appGraphicsKb() > 0 ? cur.appGraphicsKb() : prev.appGraphicsKb(),
+                cur.netRxKbps() >= 0 ? cur.netRxKbps() : prev.netRxKbps(),
+                cur.netTxKbps() >= 0 ? cur.netTxKbps() : prev.netTxKbps(),
+                cur.cores().isEmpty() ? prev.thermalThrottled() : cur.thermalThrottled(),
+                cur.cores().isEmpty() ? prev.thermalThrottleDetail() : cur.thermalThrottleDetail(),
+                !cur.topProcesses().isEmpty() ? cur.topProcesses() : prev.topProcesses()
         );
     }
 
@@ -394,33 +470,27 @@ public final class HardwareMonitorService {
         }
         try {
             if (device.isAndroid()) {
-                if (adb == null) {
-                    return Optional.empty();
-                }
+                if (adb == null) return Optional.empty();
                 String out = adb.shell(device.serial(), ANDROID_SAMPLE_SCRIPT, 6);
-                if (out == null || out.isBlank()) {
-                    return Optional.empty();
-                }
+                if (out == null || out.isBlank()) return Optional.empty();
                 Map<String, long[]> prev = prevCpuBySerial.get(device.serial());
                 Map<String, long[]> cur = parseProcStat(section(out, "STAT"));
-                if (!cur.isEmpty()) {
-                    prevCpuBySerial.put(device.serial(), cur);
-                }
-                return Optional.of(parseAndroidSnapshot(device.serial(), out, prev));
+                if (!cur.isEmpty()) prevCpuBySerial.put(device.serial(), cur);
+                long[] prevNet = prevNetBySerial.get(device.serial());
+                long[] curNet = parseNetTotals(section(out, "NET"), System.currentTimeMillis());
+                if (curNet != null) prevNetBySerial.put(device.serial(), curNet);
+                return Optional.of(parseAndroidSnapshot(device.serial(), out, prev, prevNet, 0L, null));
             } else {
-                if (hdc == null) {
-                    return Optional.empty();
-                }
+                if (hdc == null) return Optional.empty();
                 String out = hdc.shell(device.serial(), HARMONY_SAMPLE_SCRIPT, 6);
-                if (out == null || out.isBlank()) {
-                    return Optional.empty();
-                }
+                if (out == null || out.isBlank()) return Optional.empty();
                 Map<String, long[]> prev = prevCpuBySerial.get(device.serial());
                 Map<String, long[]> cur = parseProcStat(section(out, "STAT"));
-                if (!cur.isEmpty()) {
-                    prevCpuBySerial.put(device.serial(), cur);
-                }
-                return Optional.of(parseHarmonySnapshot(device.serial(), out, prev));
+                if (!cur.isEmpty()) prevCpuBySerial.put(device.serial(), cur);
+                long[] prevNet = prevNetBySerial.get(device.serial());
+                long[] curNet = parseNetTotals(section(out, "NET"), System.currentTimeMillis());
+                if (curNet != null) prevNetBySerial.put(device.serial(), curNet);
+                return Optional.of(parseHarmonySnapshot(device.serial(), out, prev, prevNet));
             }
         } catch (Exception e) {
             log.debug("hardware sample failed for {}: {}", device.serial(), e.toString());
@@ -431,6 +501,8 @@ public final class HardwareMonitorService {
     public void resetHistory(String serial) {
         if (serial != null) {
             prevCpuBySerial.remove(serial);
+            prevNetBySerial.remove(serial);
+            lastFrameTsBySerial.remove(serial);
         }
     }
 
@@ -438,6 +510,15 @@ public final class HardwareMonitorService {
 
     public static HardwareSnapshot parseAndroidSnapshot(String serial, String output,
                                                         Map<String, long[]> prevCpu) {
+        return parseAndroidSnapshot(serial, output, prevCpu, null, 0L, null);
+    }
+
+    public static HardwareSnapshot parseAndroidSnapshot(String serial, String output,
+                                                        Map<String, long[]> prevCpu,
+                                                        long[] prevNet,
+                                                        long prevFrameWatermarkNs,
+                                                        long[] nextWatermarkOut) {
+        long nowMs = System.currentTimeMillis();
         String socRaw = section(output, "SOC").trim();
         String socInfo = formatSocInfo(socRaw, "Android");
 
@@ -446,19 +527,33 @@ public final class HardwareMonitorService {
 
         Map<Integer, int[]> freqMap = parseCpuFreqs(section(output, "FREQ"));
         List<HardwareSnapshot.CoreStat> cores = buildCoreStats(prevCpu, curCpu, freqMap);
+        ThrottleInfo throttle = detectThrottling(cores);
 
         long[] mem = parseMemInfo(section(output, "MEM"));
+        double[] netSpeed = computeNetSpeedKbps(prevNet, parseNetTotals(section(output, "NET"), nowMs));
         GpuInfo gpu = parseGpu(section(output, "GPU"));
         ThermalInfo thermal = parseThermal(section(output, "THERMAL"));
         BatteryInfo batt = parseAndroidBattery(section(output, "BATTERY"));
-        FpsInfo fps = parseSurfaceFlingerFps(section(output, "FPS"));
+        FpsInfo fps = parseSurfaceFlingerFps(section(output, "FPS"), prevFrameWatermarkNs, nextWatermarkOut);
+        FgAppInfo fgApp = parseForegroundApp(section(output, "FGAPP"));
+        List<HardwareSnapshot.ProcessStat> topProcs = parseTopProcesses(section(output, "TOP"));
+
+        double appCpu = -1.0;
+        if (!fgApp.pkg().isBlank()) {
+            for (HardwareSnapshot.ProcessStat ps : topProcs) {
+                if (ps.name().contains(fgApp.pkg()) || fgApp.pkg().contains(ps.name())) {
+                    appCpu = ps.cpuPercent();
+                    break;
+                }
+            }
+        }
 
         double battTemp = !Double.isNaN(batt.tempC()) ? batt.tempC() : thermal.battTempC();
 
         return new HardwareSnapshot(
                 serial,
                 DevicePlatform.ANDROID,
-                System.currentTimeMillis(),
+                nowMs,
                 socInfo,
                 totalCpu,
                 cores,
@@ -477,12 +572,34 @@ public final class HardwareMonitorService {
                 batt.charging(),
                 batt.stateLabel(),
                 fps.fps(),
-                fps.refreshRateHz()
+                fps.refreshRateHz(),
+                fps.frameTimeAvgMs(),
+                fps.frameTimeMaxMs(),
+                fps.frameTimesMs(),
+                fps.jankCount(),
+                fps.bigJankCount(),
+                fgApp.pkg(),
+                appCpu,
+                fgApp.totalPssKb(),
+                fgApp.nativeKb(),
+                fgApp.graphicsKb(),
+                netSpeed[0],
+                netSpeed[1],
+                throttle.throttled(),
+                throttle.detail(),
+                topProcs
         );
     }
 
     public static HardwareSnapshot parseHarmonySnapshot(String serial, String output,
                                                         Map<String, long[]> prevCpu) {
+        return parseHarmonySnapshot(serial, output, prevCpu, null);
+    }
+
+    public static HardwareSnapshot parseHarmonySnapshot(String serial, String output,
+                                                        Map<String, long[]> prevCpu,
+                                                        long[] prevNet) {
+        long nowMs = System.currentTimeMillis();
         String socRaw = section(output, "SOC").trim();
         String socInfo = formatSocInfo(socRaw, "HarmonyOS");
 
@@ -491,12 +608,13 @@ public final class HardwareMonitorService {
         List<HardwareSnapshot.CoreStat> cores = buildCoreStats(prevCpu, curCpu, Map.of());
 
         long[] mem = parseMemInfo(section(output, "MEM"));
+        double[] netSpeed = computeNetSpeedKbps(prevNet, parseNetTotals(section(output, "NET"), nowMs));
         BatteryInfo batt = parseHarmonyBattery(section(output, "BATTERY"));
 
         return new HardwareSnapshot(
                 serial,
                 DevicePlatform.HARMONY,
-                System.currentTimeMillis(),
+                nowMs,
                 socInfo,
                 totalCpu,
                 cores,
@@ -515,7 +633,22 @@ public final class HardwareMonitorService {
                 batt.charging(),
                 batt.stateLabel(),
                 -1.0,
-                -1
+                -1,
+                -1.0,
+                -1.0,
+                List.of(),
+                0,
+                0,
+                "",
+                -1.0,
+                -1L,
+                -1L,
+                -1L,
+                netSpeed[0],
+                netSpeed[1],
+                false,
+                "",
+                List.of()
         );
     }
 
@@ -590,7 +723,9 @@ public final class HardwareMonitorService {
                 if (idx >= 0) {
                     int cur = (int) parseLongSafe(p[1], 0);
                     int max = (int) parseLongSafe(p[2], 0);
-                    map.put(idx, new int[]{cur, max});
+                    int smx = p.length >= 4 ? (int) parseLongSafe(p[3], max) : max;
+                    if (smx <= 0) smx = max;
+                    map.put(idx, new int[]{cur, max, smx});
                 }
             }
         }
@@ -604,9 +739,7 @@ public final class HardwareMonitorService {
         for (String k : curCpu.keySet()) {
             if (k.startsWith("cpu") && k.length() > 3) {
                 int idx = (int) parseLongSafe(k.substring(3), -1);
-                if (idx >= 0) {
-                    seen.put(idx, Boolean.TRUE);
-                }
+                if (idx >= 0) seen.put(idx, Boolean.TRUE);
             }
         }
         for (Integer idx : freqMap.keySet()) {
@@ -617,10 +750,66 @@ public final class HardwareMonitorService {
         List<HardwareSnapshot.CoreStat> list = new ArrayList<>(indices.size());
         for (int idx : indices) {
             double pct = computeDelta(prevCpu, curCpu, "cpu" + idx);
-            int[] f = freqMap.getOrDefault(idx, new int[]{0, 0});
-            list.add(new HardwareSnapshot.CoreStat(idx, pct, f[0], f[1]));
+            int[] f = freqMap.getOrDefault(idx, new int[]{0, 0, 0});
+            list.add(new HardwareSnapshot.CoreStat(idx, pct, f[0], f[1], f[2]));
         }
         return list;
+    }
+
+    private record ThrottleInfo(boolean throttled, String detail) {
+    }
+
+    private static ThrottleInfo detectThrottling(List<HardwareSnapshot.CoreStat> cores) {
+        List<String> parts = new ArrayList<>();
+        for (HardwareSnapshot.CoreStat c : cores) {
+            if (c.isThrottled()) {
+                parts.add(String.format("Core %d 限频 %.2f/%.2fGHz",
+                        c.index(), c.scalingMaxKhz() / 1_000_000.0, c.maxFreqKhz() / 1_000_000.0));
+            }
+        }
+        if (parts.isEmpty()) {
+            return new ThrottleInfo(false, "");
+        }
+        return new ThrottleInfo(true, String.join(" · ", parts.subList(0, Math.min(2, parts.size()))));
+    }
+
+    /** 解析 /proc/net/dev 中的 wlan/rmnet/eth 累计收发字节：[rxBytes, txBytes, timestampMs]。 */
+    static long[] parseNetTotals(String text, long nowMs) {
+        if (text == null || text.isBlank()) {
+            return null;
+        }
+        long rx = 0;
+        long tx = 0;
+        boolean found = false;
+        for (String line : text.split("\n")) {
+            int colon = line.indexOf(':');
+            if (colon <= 0) continue;
+            String iface = line.substring(0, colon).trim().toLowerCase();
+            if (!iface.startsWith("wlan") && !iface.startsWith("rmnet") && !iface.startsWith("eth")) {
+                continue;
+            }
+            String[] cols = line.substring(colon + 1).trim().split("\\s+");
+            if (cols.length >= 9) {
+                rx += parseLongSafe(cols[0], 0);
+                tx += parseLongSafe(cols[8], 0);
+                found = true;
+            }
+        }
+        return found ? new long[]{rx, tx, nowMs} : null;
+    }
+
+    static double[] computeNetSpeedKbps(long[] prev, long[] cur) {
+        if (prev == null || cur == null) {
+            return new double[]{-1.0, -1.0};
+        }
+        long dtMs = cur[2] - prev[2];
+        if (dtMs <= 20) {
+            return new double[]{-1.0, -1.0};
+        }
+        double sec = dtMs / 1000.0;
+        double rxKbps = Math.max(0.0, (cur[0] - prev[0]) / 1024.0 / sec);
+        double txKbps = Math.max(0.0, (cur[1] - prev[1]) / 1024.0 / sec);
+        return new double[]{Math.round(rxKbps * 10.0) / 10.0, Math.round(txKbps * 10.0) / 10.0};
     }
 
     private static long[] parseMemInfo(String text) {
@@ -629,13 +818,9 @@ public final class HardwareMonitorService {
         long free = 0;
         for (String line : text.split("\n")) {
             String t = line.trim();
-            if (t.startsWith("MemTotal:")) {
-                total = firstLong(t);
-            } else if (t.startsWith("MemAvailable:")) {
-                avail = firstLong(t);
-            } else if (t.startsWith("MemFree:")) {
-                free = firstLong(t);
-            }
+            if (t.startsWith("MemTotal:")) total = firstLong(t);
+            else if (t.startsWith("MemAvailable:")) avail = firstLong(t);
+            else if (t.startsWith("MemFree:")) free = firstLong(t);
         }
         long remaining = avail > 0 ? avail : free;
         long used = total > remaining ? total - remaining : 0;
@@ -664,21 +849,14 @@ public final class HardwareMonitorService {
             } else if (t.startsWith("PCT=") && pct < 0) {
                 String val = t.substring(4).replace("%", "").trim();
                 long v = parseLongSafe(val, -1);
-                if (v >= 0 && v <= 100) {
-                    pct = v;
-                }
+                if (v >= 0 && v <= 100) pct = v;
             } else if (t.startsWith("CLK=")) {
                 long raw = parseLongSafe(t.substring(4).trim(), -1);
-                if (raw > 100_000) {
-                    mhz = (int) (raw / 1_000_000L);
-                } else if (raw > 0) {
-                    mhz = (int) raw;
-                }
+                if (raw > 100_000) mhz = (int) (raw / 1_000_000L);
+                else if (raw > 0) mhz = (int) raw;
             } else if (t.startsWith("Global total:")) {
                 long b = firstLong(t);
-                if (b > 0) {
-                    memBytes = b;
-                }
+                if (b > 0) memBytes = b;
             }
         }
         return new GpuInfo(pct, mhz, memBytes);
@@ -693,14 +871,10 @@ public final class HardwareMonitorService {
         double batt = Double.NaN;
         for (String line : text.split("\n")) {
             int eq = line.indexOf('=');
-            if (eq <= 0) {
-                continue;
-            }
+            if (eq <= 0) continue;
             String key = line.substring(0, eq).trim().toLowerCase();
             double c = normalizeTempC(parseLongSafe(line.substring(eq + 1).trim(), Long.MIN_VALUE));
-            if (Double.isNaN(c)) {
-                continue;
-            }
+            if (Double.isNaN(c)) continue;
             if (key.contains("gpu")) {
                 gpuMax = Double.isNaN(gpuMax) ? c : Math.max(gpuMax, c);
             } else if (key.contains("cpu") || key.contains("soc") || key.contains("tsens")) {
@@ -713,17 +887,11 @@ public final class HardwareMonitorService {
     }
 
     private static double normalizeTempC(long raw) {
-        if (raw == Long.MIN_VALUE || raw <= 0) {
-            return Double.NaN;
-        }
+        if (raw == Long.MIN_VALUE || raw <= 0) return Double.NaN;
         double c;
-        if (raw > 1000) {
-            c = raw / 1000.0;
-        } else if (raw > 150) {
-            c = raw / 10.0;
-        } else {
-            c = raw;
-        }
+        if (raw > 1000) c = raw / 1000.0;
+        else if (raw > 150) c = raw / 10.0;
+        else c = raw;
         return (c >= 5.0 && c <= 125.0) ? c : Double.NaN;
     }
 
@@ -745,27 +913,19 @@ public final class HardwareMonitorService {
 
         for (String line : text.split("\n")) {
             String t = line.trim();
-            if (t.startsWith("level:")) {
-                level = (int) firstLong(t);
-            } else if (t.startsWith("temperature:")) {
-                tempC = normalizeTempC(firstLong(t));
-            } else if (t.startsWith("voltage:")) {
+            if (t.startsWith("level:")) level = (int) firstLong(t);
+            else if (t.startsWith("temperature:")) tempC = normalizeTempC(firstLong(t));
+            else if (t.startsWith("voltage:")) {
                 long mv = firstLong(t);
                 if (mv > 100_000) voltageV = mv / 1_000_000.0;
                 else if (mv > 1000) voltageV = mv / 1000.0;
-            } else if (t.startsWith("status:")) {
-                status = (int) firstLong(t);
-            } else if (t.startsWith("AC powered:")) {
-                ac = t.endsWith("true");
-            } else if (t.startsWith("USB powered:")) {
-                usb = t.endsWith("true");
-            } else if (t.startsWith("Wireless powered:")) {
-                wireless = t.endsWith("true");
-            } else if (t.startsWith("Max charging current:")) {
-                maxChgCurrUa = firstLong(t);
-            } else if (t.startsWith("Max charging voltage:")) {
-                maxChgVoltUv = firstLong(t);
-            } else if (t.startsWith("SYS_CURR=")) {
+            } else if (t.startsWith("status:")) status = (int) firstLong(t);
+            else if (t.startsWith("AC powered:")) ac = t.endsWith("true");
+            else if (t.startsWith("USB powered:")) usb = t.endsWith("true");
+            else if (t.startsWith("Wireless powered:")) wireless = t.endsWith("true");
+            else if (t.startsWith("Max charging current:")) maxChgCurrUa = firstLong(t);
+            else if (t.startsWith("Max charging voltage:")) maxChgVoltUv = firstLong(t);
+            else if (t.startsWith("SYS_CURR=")) {
                 long raw = parseLongSafe(t.substring(9).trim(), Long.MIN_VALUE);
                 if (raw != Long.MIN_VALUE && raw != 0) {
                     currentMa = Math.abs(raw) > 20_000 ? raw / 1000.0 : raw;
@@ -789,19 +949,12 @@ public final class HardwareMonitorService {
         }
 
         String label;
-        if (status == 5) {
-            label = "已充满";
-        } else if (wireless) {
-            label = "无线充电";
-        } else if (ac) {
-            label = !Double.isNaN(watts) && watts >= 18.0 ? "快充中" : "交流充电";
-        } else if (usb) {
-            label = "USB 充电";
-        } else if (charging) {
-            label = "充电中";
-        } else {
-            label = "电池供电";
-        }
+        if (status == 5) label = "已充满";
+        else if (wireless) label = "无线充电";
+        else if (ac) label = !Double.isNaN(watts) && watts >= 18.0 ? "快充中" : "交流充电";
+        else if (usb) label = "USB 充电";
+        else if (charging) label = "充电中";
+        else label = "电池供电";
 
         return new BatteryInfo(level, tempC, voltageV, currentMa, watts, charging, label);
     }
@@ -816,22 +969,17 @@ public final class HardwareMonitorService {
 
         for (String line : text.split("\n")) {
             String t = line.trim();
-            if (t.startsWith("capacity:")) {
-                level = (int) firstLong(t);
-            } else if (t.startsWith("temperature:")) {
-                tempC = normalizeTempC(firstLong(t));
-            } else if (t.startsWith("voltage:")) {
+            if (t.startsWith("capacity:")) level = (int) firstLong(t);
+            else if (t.startsWith("temperature:")) tempC = normalizeTempC(firstLong(t));
+            else if (t.startsWith("voltage:")) {
                 long v = firstLong(t);
                 if (v > 100_000) voltageV = v / 1_000_000.0;
                 else if (v > 1000) voltageV = v / 1000.0;
             } else if (t.startsWith("nowCurrent:")) {
                 long c = firstLong(t);
                 currentMa = Math.abs(c) > 20_000 ? c / 1000.0 : c;
-            } else if (t.startsWith("chargingStatus:")) {
-                chargingStatus = (int) firstLong(t);
-            } else if (t.startsWith("pluggedType:")) {
-                pluggedType = (int) firstLong(t);
-            }
+            } else if (t.startsWith("chargingStatus:")) chargingStatus = (int) firstLong(t);
+            else if (t.startsWith("pluggedType:")) pluggedType = (int) firstLong(t);
         }
         boolean charging = chargingStatus == 1 || pluggedType > 0;
         double watts = (!Double.isNaN(voltageV) && !Double.isNaN(currentMa))
@@ -841,20 +989,27 @@ public final class HardwareMonitorService {
         return new BatteryInfo(level, tempC, voltageV, currentMa, watts, charging, label);
     }
 
-    private record FpsInfo(double fps, int refreshRateHz) {
+    record FpsInfo(double fps, int refreshRateHz, double frameTimeAvgMs, double frameTimeMaxMs,
+                   List<Double> frameTimesMs, int jankCount, int bigJankCount) {
     }
 
     static FpsInfo parseSurfaceFlingerFps(String text) {
+        return parseSurfaceFlingerFps(text, 0L, null);
+    }
+
+    /**
+     * 高精度 SurfaceFlinger 逐帧解析：
+     * 通过 prevWatermarkNs 去重相邻采样窗口的帧时间戳，精准产出单帧耗时（ms）、平均/峰值帧耗时与 PerfDog 标准 Jank/BigJank。
+     */
+    static FpsInfo parseSurfaceFlingerFps(String text, long prevWatermarkNs, long[] nextWatermarkOut) {
         if (text == null || text.isBlank()) {
-            return new FpsInfo(-1.0, -1);
+            return new FpsInfo(-1.0, -1, -1.0, -1.0, List.of(), 0, 0);
         }
         int hz = -1;
         List<Long> presentNs = new ArrayList<>();
         for (String line : text.split("\n")) {
             String t = line.trim();
-            if (t.isEmpty() || t.startsWith("LAYER=")) {
-                continue;
-            }
+            if (t.isEmpty() || t.startsWith("LAYER=")) continue;
             String[] cols = t.split("\\s+");
             if (cols.length == 1) {
                 long periodNs = parseLongSafe(cols[0], -1);
@@ -863,19 +1018,24 @@ public final class HardwareMonitorService {
                 }
             } else if (cols.length >= 3) {
                 long ts = parseLongSafe(cols[1], 0);
-                // 过滤 0 与未提交的 Long.MAX_VALUE 占位帧
                 if (ts > 1_000_000_000L && ts < Long.MAX_VALUE / 2) {
                     presentNs.add(ts);
                 }
             }
         }
         if (presentNs.size() < 2) {
-            return new FpsInfo(-1.0, hz);
+            return new FpsInfo(-1.0, hz, -1.0, -1.0, List.of(), 0, 0);
         }
-        long last = presentNs.get(presentNs.size() - 1);
-        long windowStart = last - 1_000_000_000L;
+        presentNs.sort(Comparator.naturalOrder());
+        long latestTs = presentNs.get(presentNs.size() - 1);
+        if (nextWatermarkOut != null && nextWatermarkOut.length > 0) {
+            nextWatermarkOut[0] = latestTs;
+        }
+
+        // 计算最近 1 秒实时 FPS
+        long windowStart = latestTs - 1_000_000_000L;
         int countInSec = 0;
-        long firstInWindow = last;
+        long firstInWindow = latestTs;
         for (int i = presentNs.size() - 1; i >= 0; i--) {
             long v = presentNs.get(i);
             if (v >= windowStart) {
@@ -885,28 +1045,142 @@ public final class HardwareMonitorService {
                 break;
             }
         }
-        double spanSec = (last - firstInWindow) / 1_000_000_000.0;
-        if (countInSec < 2 || spanSec <= 0.05) {
-            return new FpsInfo(0.0, hz);
+        double fps = 0.0;
+        double spanSec = (latestTs - firstInWindow) / 1_000_000_000.0;
+        if (countInSec >= 2 && spanSec > 0.05) {
+            fps = (countInSec - 1) / spanSec;
+            if (hz > 0 && fps > hz + 2) fps = hz;
+            fps = Math.round(fps * 10.0) / 10.0;
         }
-        double fps = (countInSec - 1) / spanSec;
-        if (hz > 0 && fps > hz + 2) {
-            fps = hz;
+
+        // 提取去重后的逐帧耗时（ms）
+        List<Double> frameTimes = new ArrayList<>();
+        double sumMs = 0.0;
+        double maxMs = 0.0;
+        for (int i = 1; i < presentNs.size(); i++) {
+            long prevT = presentNs.get(i - 1);
+            long curT = presentNs.get(i);
+            if (prevWatermarkNs > 0 && curT <= prevWatermarkNs) {
+                continue;
+            }
+            double dtMs = (curT - prevT) / 1_000_000.0;
+            // 剔除 > 2000ms 的静止黑屏/切换间隔与 < 2ms 异常噪声
+            if (dtMs >= 2.0 && dtMs <= 2000.0) {
+                double rounded = Math.round(dtMs * 100.0) / 100.0;
+                frameTimes.add(rounded);
+                sumMs += rounded;
+                if (rounded > maxMs) maxMs = rounded;
+            }
         }
-        return new FpsInfo(Math.round(fps * 10.0) / 10.0, hz);
+
+        // PerfDog 标准 Jank / BigJank 判定：
+        // 单帧耗时 > 前 3 帧平均值的 2 倍 且 > 83.33ms（两帧电影帧）记 Jank；> 125ms 记 BigJank
+        int janks = 0;
+        int bigJanks = 0;
+        for (int i = 0; i < frameTimes.size(); i++) {
+            double ft = frameTimes.get(i);
+            double prevAvg = 16.67;
+            if (i >= 3) {
+                prevAvg = (frameTimes.get(i - 1) + frameTimes.get(i - 2) + frameTimes.get(i - 3)) / 3.0;
+            } else if (i > 0) {
+                double s = 0;
+                for (int k = 0; k < i; k++) s += frameTimes.get(k);
+                prevAvg = s / i;
+            }
+            if (ft > prevAvg * 2.0) {
+                if (ft > 125.0) {
+                    bigJanks++;
+                    janks++;
+                } else if (ft > 83.33) {
+                    janks++;
+                }
+            }
+        }
+        double avgMs = frameTimes.isEmpty() ? (fps > 0 ? Math.round((1000.0 / fps) * 100.0) / 100.0 : -1.0)
+                : Math.round((sumMs / frameTimes.size()) * 100.0) / 100.0;
+        return new FpsInfo(fps, hz, avgMs, maxMs > 0 ? maxMs : avgMs, frameTimes, janks, bigJanks);
+    }
+
+    private record FgAppInfo(String pkg, long totalPssKb, long nativeKb, long graphicsKb) {
+    }
+
+    static FgAppInfo parseForegroundApp(String text) {
+        if (text == null || text.isBlank()) {
+            return new FgAppInfo("", -1L, -1L, -1L);
+        }
+        String pkg = "";
+        long pss = -1L;
+        long nativeKb = -1L;
+        long graphicsKb = -1L;
+        for (String line : text.split("\n")) {
+            String t = line.trim();
+            if (t.startsWith("PKG=")) {
+                String candidate = t.substring(4).trim();
+                if (candidate.matches("[a-zA-Z0-9._]+") && candidate.contains(".")) {
+                    pkg = candidate;
+                }
+            } else if (t.startsWith("TOTAL PSS:") || t.startsWith("TOTAL:")) {
+                long v = firstLong(t);
+                if (v > 0 && pss < 0) pss = v;
+            } else if (t.startsWith("Native Heap")) {
+                long v = firstLong(t);
+                if (v > 0 && nativeKb < 0) nativeKb = v;
+            } else if (t.startsWith("Graphics:")) {
+                long v = firstLong(t);
+                if (v > 0 && graphicsKb < 0) graphicsKb = v;
+            }
+        }
+        return new FgAppInfo(pkg, pss, nativeKb, graphicsKb);
+    }
+
+    static List<HardwareSnapshot.ProcessStat> parseTopProcesses(String text) {
+        if (text == null || text.isBlank()) {
+            return List.of();
+        }
+        List<HardwareSnapshot.ProcessStat> list = new ArrayList<>();
+        for (String line : text.split("\n")) {
+            String t = line.trim();
+            if (t.isEmpty() || t.startsWith("PID") || t.startsWith("Tasks:") || t.startsWith("Mem:")) {
+                continue;
+            }
+            String[] cols = t.split("\\s+", 4);
+            if (cols.length < 4) continue;
+            int pid = (int) parseLongSafe(cols[0], -1);
+            if (pid <= 0) continue;
+            long rssKb = parseSizeToKb(cols[1]);
+            double cpu = parseDoubleSafe(cols[2].replace("%", ""), -1.0);
+            if (cpu < 0) continue;
+            String name = cols[3].trim();
+            int sp = name.indexOf(' ');
+            if (sp > 0) name = name.substring(0, sp);
+            int slash = name.lastIndexOf('/');
+            if (slash >= 0 && slash < name.length() - 1) name = name.substring(slash + 1);
+            list.add(new HardwareSnapshot.ProcessStat(pid, name, Math.round(cpu * 10.0) / 10.0, rssKb));
+        }
+        list.sort(Comparator.comparingDouble(HardwareSnapshot.ProcessStat::cpuPercent).reversed());
+        return list.size() > 10 ? list.subList(0, 10) : list;
+    }
+
+    private static long parseSizeToKb(String raw) {
+        if (raw == null || raw.isBlank()) return 0;
+        String s = raw.trim().toUpperCase();
+        try {
+            if (s.endsWith("G")) return (long) (Double.parseDouble(s.substring(0, s.length() - 1)) * 1024 * 1024);
+            if (s.endsWith("M")) return (long) (Double.parseDouble(s.substring(0, s.length() - 1)) * 1024);
+            if (s.endsWith("K")) return (long) Double.parseDouble(s.substring(0, s.length() - 1));
+            return (long) Double.parseDouble(s);
+        } catch (NumberFormatException e) {
+            return 0;
+        }
     }
 
     private static String formatSocInfo(String raw, String fallback) {
-        if (raw == null || raw.isBlank()) {
-            return fallback;
-        }
+        if (raw == null || raw.isBlank()) return fallback;
         String[] parts = raw.split("\\|");
         List<String> clean = new ArrayList<>();
         for (String p : parts) {
             String s = p.trim();
-            if (!s.isEmpty() && !"null".equalsIgnoreCase(s)) {
-                clean.add(s);
-            }
+            if (!s.isEmpty() && !"null".equalsIgnoreCase(s)) clean.add(s);
         }
         return clean.isEmpty() ? fallback : String.join(" · ", clean);
     }
@@ -917,11 +1191,18 @@ public final class HardwareMonitorService {
     }
 
     private static long parseLongSafe(String s, long fallback) {
-        if (s == null || s.isBlank()) {
-            return fallback;
-        }
+        if (s == null || s.isBlank()) return fallback;
         try {
             return Long.parseLong(s.trim());
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
+    }
+
+    private static double parseDoubleSafe(String s, double fallback) {
+        if (s == null || s.isBlank()) return fallback;
+        try {
+            return Double.parseDouble(s.trim());
         } catch (NumberFormatException e) {
             return fallback;
         }

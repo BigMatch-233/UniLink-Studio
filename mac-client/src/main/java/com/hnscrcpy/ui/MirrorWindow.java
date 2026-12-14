@@ -97,6 +97,12 @@ public final class MirrorWindow {
     private Consumer<String> onRemoteClipboard = s -> { };
     private java.util.function.BiConsumer<String, String> onSerialMigrated = (oldSn, newSn) -> { };
 
+    /** 线程安全地抓取当前投屏最新解码帧（供性能监控掉帧抓拍 / AI 助手零延迟复用）。 */
+    public java.awt.image.BufferedImage snapshotCurrentFrame() {
+        var r = this.frameRenderer;
+        return r != null ? r.snapshotCurrentFrame() : null;
+    }
+
     public void open(DeviceInfo device, VideoConfig config, boolean controlEnabled) {
         open(device, config, controlEnabled, AppConfig.load(), new HdcClient(),
                 AdbClient.createDefault().orElse(null));

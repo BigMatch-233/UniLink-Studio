@@ -229,7 +229,8 @@ public class App extends Application {
                         this::onOpenFileManager),
                 () -> new GeekLabPane(deviceTweaks, adb, hdc),
                 () -> new com.hnscrcpy.ui.AiAssistantPane(deviceTweaks, adb, hdc),
-                d -> new com.hnscrcpy.ui.OrionFileHubPane(d, hdc, adb, config));
+                d -> new com.hnscrcpy.ui.OrionFileHubPane(d, hdc, adb, config),
+                this::captureMonitorThumbnailJpeg);
 
         mainView = new MainView(callbacks, config);
         mainView.applyConfig(config.bitRateMbps(), config.fps());
@@ -264,6 +265,49 @@ public class App extends Application {
             handleMainWindowClose();
         });
         stage.show();
+    }
+
+    /** 性能监控手动/掉帧自动抓拍：优先 0 开销抓取已开启的投屏实时帧，否则回退 ADB screencap 并缩放为轻量 JPEG。 */
+    private byte[] captureMonitorThumbnailJpeg(DeviceInfo device) {
+        if (device == null) return null;
+        try {
+            java.awt.image.BufferedImage img = null;
+            MirrorWindow mw = mirrorWindows.get(device.serial());
+            if (mw != null) {
+                img = mw.snapshotCurrentFrame();
+            }
+            if (img == null && device.isAndroid() && adb != null) {
+                java.nio.file.Path tmp = java.nio.file.Files.createTempFile("unilink-perf-cap-", ".png");
+                String remote = "/data/local/tmp/unilink_perf_cap.png";
+                try {
+                    adb.shell(device.serial(), "screencap -p " + remote, 6);
+                    var pull = adb.pull(device.serial(), remote, tmp, 6);
+                    adb.shell(device.serial(), "rm -f " + remote, 4);
+                    if (pull.ok() && java.nio.file.Files.size(tmp) > 1024) {
+                        img = javax.imageio.ImageIO.read(tmp.toFile());
+                    }
+                } finally {
+                    java.nio.file.Files.deleteIfExists(tmp);
+                }
+            }
+            if (img == null) return null;
+            int maxW = 360;
+            int w = img.getWidth();
+            int h = img.getHeight();
+            int tw = Math.min(w, maxW);
+            int th = Math.max(1, (int) Math.round(h * (tw / (double) w)));
+            java.awt.image.BufferedImage scaled = new java.awt.image.BufferedImage(tw, th, java.awt.image.BufferedImage.TYPE_INT_RGB);
+            java.awt.Graphics2D g = scaled.createGraphics();
+            g.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION, java.awt.RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+            g.drawImage(img, 0, 0, tw, th, null);
+            g.dispose();
+            java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream(24_576);
+            javax.imageio.ImageIO.write(scaled, "jpg", baos);
+            return baos.toByteArray();
+        } catch (Exception ex) {
+            log.debug("monitor thumbnail capture failed: {}", ex.toString());
+            return null;
+        }
     }
 
     private AutoCloseable startQrPairing(AdbMdnsDiscovery.QrPairingSession session,

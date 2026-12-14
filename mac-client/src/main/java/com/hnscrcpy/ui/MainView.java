@@ -96,7 +96,8 @@ public class MainView {
             PhotoGalleryPane.Callbacks photoGalleryCallbacks,
             Supplier<GeekLabPane> geekLabPaneFactory,
             Supplier<AiAssistantPane> aiAssistantPaneFactory,
-            Function<DeviceInfo, OrionFileHubPane> fileHubFactory) {
+            Function<DeviceInfo, OrionFileHubPane> fileHubFactory,
+            Function<DeviceInfo, byte[]> monitorScreenCapturer) {
 
         public static Callbacks simple(Consumer<DeviceInfo> onSelect,
                                        Function<String, String> connector,
@@ -107,7 +108,7 @@ public class MainView {
                     connector, disconnector, scanner, (a, c) -> "ADB 不可用",
                     List::of, d -> List.of(), (d, pkgs) -> { }, s -> { }, s -> { }, (k, v) -> { },
                     (s, cb) -> () -> { }, (d, hz, c) -> () -> { }, PhotoGalleryPane.Callbacks.noop(),
-                    () -> null, () -> null, d -> null);
+                    () -> null, () -> null, d -> null, d -> null);
         }
     }
 
@@ -421,7 +422,7 @@ public class MainView {
         pages.put(Page.MULTI_APP, buildMultiAppPage());
         pages.put(Page.SYNC, buildSyncPage());
         pages.put(Page.FILES, buildFilesPage());
-        monitorPane = new MonitorPane(cb.hardwareStreamStarter());
+        monitorPane = new MonitorPane(cb.hardwareStreamStarter(), cb.monitorScreenCapturer());
         pages.put(Page.MONITOR, monitorPane);
         geekLabPane = cb.geekLabPaneFactory() != null ? cb.geekLabPaneFactory().get() : null;
         pages.put(Page.LAB, geekLabPane != null ? geekLabPane : new VBox());
