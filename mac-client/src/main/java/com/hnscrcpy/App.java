@@ -228,7 +228,8 @@ public class App extends Application {
                         (d, localPath) -> PhotoGalleryService.uploadPhoto(adb, d.serial(), localPath),
                         this::onOpenFileManager),
                 () -> new GeekLabPane(deviceTweaks, adb, hdc),
-                () -> new com.hnscrcpy.ui.AiAssistantPane(deviceTweaks, adb, hdc));
+                () -> new com.hnscrcpy.ui.AiAssistantPane(deviceTweaks, adb, hdc),
+                d -> new com.hnscrcpy.ui.OrionFileHubPane(d, hdc, adb, config));
 
         mainView = new MainView(callbacks, config);
         mainView.applyConfig(config.bitRateMbps(), config.fps());
@@ -242,7 +243,10 @@ public class App extends Application {
         notificationSync.start();
         clipboardSync.start();
 
-        Scene mainScene = new Scene(mainView.getRoot(), 1080, 720);
+        javafx.geometry.Rectangle2D bounds = javafx.stage.Screen.getPrimary().getVisualBounds();
+        double initW = Math.min(1240, Math.max(980, bounds.getWidth() * 0.88));
+        double initH = Math.min(800, Math.max(660, bounds.getHeight() * 0.88));
+        Scene mainScene = new Scene(mainView.getRoot(), initW, initH);
         mainScene.getAccelerators().put(
                 new KeyCodeCombination(KeyCode.Q, KeyCombination.SHORTCUT_DOWN),
                 this::requestAppQuit);
@@ -252,8 +256,8 @@ public class App extends Application {
 
         stage.setTitle("UniLink Studio — 跨平台无线远控与极客工作台");
         stage.getIcons().add(new javafx.scene.image.Image(getClass().getResourceAsStream("/icon.png")));
-        stage.setMinWidth(900);
-        stage.setMinHeight(600);
+        stage.setMinWidth(960);
+        stage.setMinHeight(640);
         stage.setScene(mainScene);
         stage.setOnCloseRequest(e -> {
             e.consume();

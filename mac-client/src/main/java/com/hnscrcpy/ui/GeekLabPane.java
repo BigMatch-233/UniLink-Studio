@@ -165,11 +165,16 @@ public final class GeekLabPane extends VBox {
         // ---- 顶部单行标题 + 设备选择器 ----
         Label title = new Label("玩机实验室");
         title.getStyleClass().add("wb-page-title");
-        Label sub = new Label("全场景免 ROOT 设备调校 · 应用管家 · 显示与沉浸 · 电池诊断 · 自动化脚本");
+        Label sub = new Label("免 ROOT 深度调校 · 应用管家 · 显示与沉浸 · 电池诊断 · 脚本");
         sub.getStyleClass().add("wb-page-sub");
+        sub.setMinWidth(0);
+        VBox titleBox = new VBox(2, title, sub);
+        titleBox.setMinWidth(0);
+        HBox.setHgrow(titleBox, Priority.ALWAYS);
 
         deviceCombo.setPromptText("选择目标设备");
-        deviceCombo.setPrefWidth(240);
+        deviceCombo.setMinWidth(150);
+        deviceCombo.setPrefWidth(215);
         deviceCombo.setConverter(new StringConverter<>() {
             @Override
             public String toString(DeviceInfo d) {
@@ -183,13 +188,12 @@ public final class GeekLabPane extends VBox {
         });
         deviceCombo.setOnAction(e -> onDeviceChanged());
 
-        Region headSp = new Region();
-        HBox.setHgrow(headSp, Priority.ALWAYS);
-        HBox headerRow = new HBox(12, new VBox(2, title, sub), headSp, deviceCombo);
+        HBox headerRow = new HBox(12, titleBox, deviceCombo);
         headerRow.setAlignment(Pos.CENTER_LEFT);
+        headerRow.setMinWidth(0);
 
-        // ---- 顶部单行 8 枚极简图标胶囊栏（无双侧边栏，不拥挤） ----
-        HBox navBar = new HBox(4,
+        // ---- 顶部单行 8 枚极简图标胶囊栏（响应式防遮挡） ----
+        javafx.scene.layout.FlowPane navBar = new javafx.scene.layout.FlowPane(4, 4,
                 makeTabBtn(Tab.OVERVIEW, "概览", UiIcons.LAYOUT_GRID, "#818cf8"),
                 makeTabBtn(Tab.APPS, "应用", UiIcons.PACKAGE, "#60a5fa"),
                 makeTabBtn(Tab.DISPLAY, "显示", UiIcons.MONITOR, "#38bdf8"),
@@ -200,6 +204,7 @@ public final class GeekLabPane extends VBox {
                 makeTabBtn(Tab.CONSOLE, "终端", UiIcons.TERMINAL, "#2dd4bf"));
         navBar.getStyleClass().add("wb-lab-nav");
         navBar.setAlignment(Pos.CENTER_LEFT);
+        navBar.setMinWidth(0);
 
         statusBanner.getStyleClass().add("wb-status-banner");
         statusBanner.setMaxWidth(Double.MAX_VALUE);
@@ -223,8 +228,7 @@ public final class GeekLabPane extends VBox {
         b.getStyleClass().add("wb-lab-tab");
         b.setGraphic(UiIcons.stroke(iconSvg, 12.5, iconHex));
         b.setMinWidth(Region.USE_PREF_SIZE);
-        HBox.setHgrow(b, Priority.ALWAYS);
-        b.setMaxWidth(Double.MAX_VALUE);
+        b.setPrefWidth(92);
         b.setOnAction(e -> switchTab(tab));
         tabButtons.put(tab, b);
         return b;

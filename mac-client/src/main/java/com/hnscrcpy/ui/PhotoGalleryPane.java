@@ -22,6 +22,7 @@ import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.scene.shape.Rectangle;
+import javafx.stage.DirectoryChooser;
 import javafx.stage.FileChooser;
 import javafx.stage.Stage;
 import javafx.util.StringConverter;
@@ -33,15 +34,17 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
 /**
- * 无线相册缩略图矩阵墙（双主题自适应 Bento 磁贴设计 · 全矢量图标）：
- * - Android：手机端硬件解码秒出高清缩略图，支持单击多选导出原图、双击灯箱看大图、拖拽传图入相册；
- * - HarmonyOS：引导使用「鸿蒙图库 → 分享 → UniLink 伴侣」无线秒传或打开双向文件管理。
+ * Orion 风格无线相册缩略图矩阵墙（支持全选、自定义导出目录、3 路并发批量导出、双击原图灯箱与拖拽上传）。
  */
 public final class PhotoGalleryPane extends VBox {
 
@@ -67,8 +70,9 @@ public final class PhotoGalleryPane extends VBox {
     private final Callbacks cb;
     private final ComboBox<DeviceInfo> deviceCombo = new ComboBox<>();
     private final Label statusBanner = new Label("选择已接入的安卓设备加载相册墙 · 支持直接拖拽图片上传至手机图库");
-    private final Button exportBtn = new Button("导出选中 (0)");
-    private final Button uploadBtn = new Button("上传照片");
+    private final Button selectAllBtn = new Button("全选");
+    private final Button exportBtn = new Button("批量导出 (0)");
+    private final Button uploadBtn = new Button("导入照片");
     private final FlowPane grid = new FlowPane(12, 12);
     private final VBox harmonyGuide = new VBox(12);
 
@@ -80,9 +84,11 @@ public final class PhotoGalleryPane extends VBox {
     public PhotoGalleryPane(Callbacks cb) {
         this.cb = cb != null ? cb : Callbacks.noop();
         setSpacing(11);
+        setMinSize(0, 0);
 
         deviceCombo.setPromptText("选择手机");
-        deviceCombo.setPrefWidth(220);
+        deviceCombo.setMinWidth(140);
+        deviceCombo.setPrefWidth(210);
         deviceCombo.setConverter(new StringConverter<>() {
             @Override
             public String toString(DeviceInfo d) {
@@ -102,7 +108,7 @@ public final class PhotoGalleryPane extends VBox {
         refreshBtn.setMinWidth(Region.USE_PREF_SIZE);
         refreshBtn.setOnAction(e -> reloadPhotos());
 
-        HBox albumSeg = new HBox(4);
+        HBox albumSeg = new HBox(3);
         albumSeg.getStyleClass().add("wb-seg-bar");
         for (String tab : List.of("全部", "相机", "截屏", "图片")) {
             Button b = new Button(tab);
@@ -123,25 +129,31 @@ public final class PhotoGalleryPane extends VBox {
             albumSeg.getChildren().add(b);
         }
 
-        exportBtn.getStyleClass().add("wb-btn-primary");
-        exportBtn.setGraphic(UiIcons.stroke(UiIcons.DOWNLOAD, 12.5, "#ffffff"));
-        exportBtn.setMinWidth(Region.USE_PREF_SIZE);
-        exportBtn.setDisable(true);
-        exportBtn.setOnAction(e -> exportSelectedPhotos());
+        selectAllBtn.getStyleClass().add("wb-btn-secondary");
+        selectAllBtn.setMinWidth(Region.USE_PREF_SIZE);
+        selectAllBtn.setOnAction(e -> toggleSelectAllVisible());
 
         uploadBtn.getStyleClass().add("wb-btn-soft");
         uploadBtn.setGraphic(UiIcons.stroke(UiIcons.UPLOAD, 12.5, "#a5b4fc"));
         uploadBtn.setMinWidth(Region.USE_PREF_SIZE);
         uploadBtn.setOnAction(e -> pickAndUploadPhotos());
 
-        Region sp = new Region();
-        HBox.setHgrow(sp, Priority.ALWAYS);
-        HBox toolbar = new HBox(8, deviceCombo, refreshBtn, albumSeg, sp, uploadBtn, exportBtn);
+        exportBtn.getStyleClass().add("wb-btn-primary");
+        exportBtn.setGraphic(UiIcons.stroke(UiIcons.DOWNLOAD, 12.5, "#ffffff"));
+        exportBtn.setMinWidth(Region.USE_PREF_SIZE);
+        exportBtn.setDisable(true);
+        exportBtn.setOnAction(e -> exportSelectedPhotos());
+
+        // 使用 FlowPane 自动折行，窄窗口下绝不出现按钮截断遮挡
+        FlowPane toolbar = new FlowPane(8, 8,
+                deviceCombo, refreshBtn, albumSeg, selectAllBtn, uploadBtn, exportBtn);
         toolbar.setAlignment(Pos.CENTER_LEFT);
         toolbar.getStyleClass().add("wb-card-compact");
+        toolbar.setMinWidth(0);
 
         statusBanner.getStyleClass().add("wb-status-banner");
         statusBanner.setMaxWidth(Double.MAX_VALUE);
+        statusBanner.setWrapText(true);
 
         buildHarmonyGuide();
 
@@ -173,27 +185,30 @@ public final class PhotoGalleryPane extends VBox {
         });
 
         StackPane center = new StackPane(scroll, harmonyGuide);
+        center.setMinSize(0, 0);
         VBox.setVgrow(center, Priority.ALWAYS);
         getChildren().addAll(toolbar, statusBanner, center);
     }
 
     private void buildHarmonyGuide() {
+        Label hTitle = new Label("鸿蒙无线相册联动（系统分享直传 + 双向文件中心）");
+        hTitle.getStyleClass().add("wb-card-title");
         HBox head = new HBox(10,
                 UiIcons.badge(UiIcons.IMAGE, 34, 17, "#60a5fa", "rgba(59,130,246,0.16)", 10),
-                new Label("鸿蒙无线相册联动（系统分享直传 + 双向文件管理）"));
+                hTitle);
         head.setAlignment(Pos.CENTER_LEFT);
-        ((Label) head.getChildren().get(1)).getStyleClass().add("wb-card-title");
 
         Label hDesc = new Label(
                 "受鸿蒙应用沙盒隔离保护，桌面端不直接遍历系统图库目录，推荐通过以下两种原生方式高速互传：\n"
-                        + "1. 鸿蒙手机打开「图库」→ 勾选照片/视频 → 点击「分享」→ 选择「UniLink 伴侣」，自动无线直达 Mac ~/Downloads/UniLink；\n"
-                        + "2. 点击下方按钮开启独立双栏文件管理器，与手机端 UniLink 伴侣双向无线收发。");
+                        + "1. 鸿蒙手机打开「图库」→ 勾选照片/视频 → 点击「分享」→ 选择「UniLink 伴侣」，自动无线直达电脑 ~/Downloads/UniLink；\n"
+                        + "2. 切换到上方「批量文件」标签或点击下方按钮，与手机端 UniLink 伴侣双向无线批量收发。");
         hDesc.setWrapText(true);
         hDesc.getStyleClass().add("wb-body-text");
 
-        Button openFiles = new Button("打开鸿蒙双向文件管理器");
+        Button openFiles = new Button("打开鸿蒙独立文件传输窗");
         openFiles.getStyleClass().add("wb-btn-primary");
         openFiles.setGraphic(UiIcons.stroke(UiIcons.FOLDER, 12.5, "#ffffff"));
+        openFiles.setMinWidth(Region.USE_PREF_SIZE);
         openFiles.setOnAction(e -> {
             DeviceInfo d = deviceCombo.getValue();
             if (d != null) {
@@ -203,7 +218,7 @@ public final class PhotoGalleryPane extends VBox {
         harmonyGuide.getChildren().setAll(head, hDesc, openFiles);
         harmonyGuide.getStyleClass().add("wb-card");
         harmonyGuide.setAlignment(Pos.TOP_LEFT);
-        harmonyGuide.setMaxHeight(225);
+        harmonyGuide.setMaxHeight(Region.USE_PREF_SIZE);
         StackPane.setAlignment(harmonyGuide, Pos.TOP_CENTER);
         harmonyGuide.setVisible(false);
         harmonyGuide.setManaged(false);
@@ -248,6 +263,7 @@ public final class PhotoGalleryPane extends VBox {
             allPhotos = List.of();
             grid.getChildren().clear();
             uploadBtn.setDisable(true);
+            selectAllBtn.setDisable(true);
             harmonyGuide.setVisible(true);
             harmonyGuide.setManaged(true);
             statusBanner.setText("当前为鸿蒙设备 " + d.displayName() + " · 支持图库系统分享 → UniLink 伴侣无线直传");
@@ -256,6 +272,7 @@ public final class PhotoGalleryPane extends VBox {
         harmonyGuide.setVisible(false);
         harmonyGuide.setManaged(false);
         uploadBtn.setDisable(false);
+        selectAllBtn.setDisable(false);
         statusBanner.setText("正在扫描 " + d.displayName() + " 的相册目录…");
 
         Thread t = new Thread(() -> {
@@ -263,8 +280,8 @@ public final class PhotoGalleryPane extends VBox {
             Platform.runLater(() -> {
                 allPhotos = items;
                 statusBanner.setText(items.isEmpty()
-                        ? "未在相机/截屏/图片目录发现照片（可直接把 Mac 图片拖入此处上传至手机）"
-                        : "共加载 " + items.size() + " 张照片 · 单击勾选批量导出，双击灯箱看原图，拖入文件直接上传");
+                        ? "未在相机/截屏/图片目录发现照片（可直接把电脑图片拖入此处上传至手机）"
+                        : "共加载 " + items.size() + " 张照片 · 单击勾选或全选批量并发导出，双击灯箱看原图");
                 renderGrid();
             });
             int limit = Math.min(items.size(), 96);
@@ -282,22 +299,49 @@ public final class PhotoGalleryPane extends VBox {
         t.start();
     }
 
+    private List<PhotoGalleryService.PhotoItem> currentVisiblePhotos() {
+        List<PhotoGalleryService.PhotoItem> out = new ArrayList<>();
+        for (PhotoGalleryService.PhotoItem item : allPhotos) {
+            if (!"全部".equals(activeAlbum) && !activeAlbum.equals(item.album())) {
+                continue;
+            }
+            out.add(item);
+            if (out.size() >= 96) {
+                break;
+            }
+        }
+        return out;
+    }
+
+    private void toggleSelectAllVisible() {
+        List<PhotoGalleryService.PhotoItem> vis = currentVisiblePhotos();
+        if (vis.isEmpty()) return;
+        boolean allSelected = vis.stream().allMatch(i -> selectedPaths.contains(i.remotePath()));
+        if (allSelected) {
+            for (PhotoGalleryService.PhotoItem i : vis) {
+                selectedPaths.remove(i.remotePath());
+            }
+        } else {
+            for (PhotoGalleryService.PhotoItem i : vis) {
+                selectedPaths.add(i.remotePath());
+            }
+        }
+        updateExportButton();
+        renderGrid();
+    }
+
     private void renderGrid() {
         grid.getChildren().clear();
         DeviceInfo d = deviceCombo.getValue();
         if (d == null || !d.isAndroid()) {
             return;
         }
-        int shown = 0;
-        for (PhotoGalleryService.PhotoItem item : allPhotos) {
-            if (!"全部".equals(activeAlbum) && !activeAlbum.equals(item.album())) {
-                continue;
-            }
+        List<PhotoGalleryService.PhotoItem> vis = currentVisiblePhotos();
+        for (PhotoGalleryService.PhotoItem item : vis) {
             grid.getChildren().add(buildPhotoCard(d, item));
-            if (++shown >= 96) {
-                break;
-            }
         }
+        boolean allSel = !vis.isEmpty() && vis.stream().allMatch(i -> selectedPaths.contains(i.remotePath()));
+        selectAllBtn.setText(allSel ? "取消全选" : "全选 (" + vis.size() + ")");
     }
 
     private VBox buildPhotoCard(DeviceInfo dev, PhotoGalleryService.PhotoItem item) {
@@ -327,7 +371,7 @@ public final class PhotoGalleryPane extends VBox {
         }
 
         Label albumTag = new Label(item.album());
-        albumTag.setStyle("-fx-background-color: rgba(11,14,20,0.72); -fx-text-fill: #f8fafc; "
+        albumTag.setStyle("-fx-background-color: rgba(10,11,15,0.78); -fx-text-fill: #f8fafc; "
                 + "-fx-font-size: 9.5px; -fx-font-weight: bold; -fx-padding: 2 7 2 7; -fx-background-radius: 6;");
         StackPane.setAlignment(albumTag, Pos.TOP_LEFT);
         StackPane.setMargin(albumTag, new Insets(7));
@@ -400,6 +444,7 @@ public final class PhotoGalleryPane extends VBox {
         Button saveBtn = new Button("导出原图到 Downloads/UniLink/Photos");
         saveBtn.getStyleClass().add("wb-btn-primary");
         saveBtn.setGraphic(UiIcons.stroke(UiIcons.DOWNLOAD, 12.5, "#ffffff"));
+        saveBtn.setMinWidth(Region.USE_PREF_SIZE);
         saveBtn.setOnAction(e -> exportOneAsync(dev, item));
 
         Label info = new Label(item.remotePath() + "  (" + item.sizeText() + ")");
@@ -409,11 +454,11 @@ public final class PhotoGalleryPane extends VBox {
         HBox bar = new HBox(10, info, sp, saveBtn);
         bar.setAlignment(Pos.CENTER_LEFT);
         bar.setPadding(new Insets(12, 16, 12, 16));
-        bar.setStyle("-fx-background-color: #0b0e14; -fx-border-color: #1e2638; -fx-border-width: 1 0 0 0;");
+        bar.setStyle("-fx-background-color: #0a0b0f; -fx-border-color: #1e2330; -fx-border-width: 1 0 0 0;");
 
         StackPane imgHolder = new StackPane(iv);
         imgHolder.setPadding(new Insets(16));
-        imgHolder.setStyle("-fx-background-color: #07090d;");
+        imgHolder.setStyle("-fx-background-color: #06070a;");
         VBox.setVgrow(imgHolder, Priority.ALWAYS);
 
         VBox root = new VBox(imgHolder, bar);
@@ -442,22 +487,62 @@ public final class PhotoGalleryPane extends VBox {
         List<PhotoGalleryService.PhotoItem> targets = allPhotos.stream()
                 .filter(p -> selectedPaths.contains(p.remotePath()))
                 .toList();
+
+        DirectoryChooser dc = new DirectoryChooser();
+        dc.setTitle("选择批量导出原图的保存目录");
+        Path defaultDir = PhotoGalleryService.defaultExportDir();
+        try {
+            Files.createDirectories(defaultDir);
+            dc.setInitialDirectory(defaultDir.toFile());
+        } catch (Exception ignored) {
+        }
+        File chosenDir = dc.showDialog(getScene() != null ? getScene().getWindow() : null);
+        if (chosenDir == null) {
+            return;
+        }
+        Path destDir = chosenDir.toPath();
+
         exportBtn.setDisable(true);
-        statusBanner.setText("正在导出 " + targets.size() + " 张原图到 ~/Downloads/UniLink/Photos …");
+        statusBanner.setText("正在 3 路并发导出 " + targets.size() + " 张原图至 " + destDir + " …");
         Thread t = new Thread(() -> {
-            int ok = 0;
-            for (PhotoGalleryService.PhotoItem it : targets) {
-                if (cb.exportPhoto().apply(d, it) != null) {
-                    ok++;
+            ExecutorService pool = Executors.newFixedThreadPool(3);
+            AtomicInteger ok = new AtomicInteger(0);
+            AtomicInteger finished = new AtomicInteger(0);
+            try {
+                List<Future<?>> futures = new ArrayList<>();
+                for (PhotoGalleryService.PhotoItem it : targets) {
+                    futures.add(pool.submit(() -> {
+                        Path exported = cb.exportPhoto().apply(d, it);
+                        if (exported != null) {
+                            try {
+                                if (!exported.getParent().equals(destDir)) {
+                                    Path moved = destDir.resolve(exported.getFileName());
+                                    Files.move(exported, moved, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                                }
+                            } catch (Exception ignored) {
+                            }
+                            ok.incrementAndGet();
+                        }
+                        int doneNow = finished.incrementAndGet();
+                        Platform.runLater(() -> statusBanner.setText(
+                                "正在 3 路并发导出原图 (" + doneNow + "/" + targets.size() + ")…"));
+                    }));
                 }
+                for (Future<?> f : futures) {
+                    try {
+                        f.get();
+                    } catch (Exception ignored) {
+                    }
+                }
+            } finally {
+                pool.shutdownNow();
             }
-            int done = ok;
+            int done = ok.get();
             Platform.runLater(() -> {
                 selectedPaths.clear();
                 updateExportButton();
                 renderGrid();
-                statusBanner.setText("已导出 " + done + "/" + targets.size()
-                        + " 张原图至 " + PhotoGalleryService.defaultExportDir());
+                statusBanner.setText("已导出 " + done + "/" + targets.size() + " 张原图至 " + destDir);
             });
         }, "export-batch-photos");
         t.setDaemon(true);
@@ -498,7 +583,7 @@ public final class PhotoGalleryPane extends VBox {
 
     private void updateExportButton() {
         int n = selectedPaths.size();
-        exportBtn.setText("导出选中 (" + n + ")");
+        exportBtn.setText("批量导出 (" + n + ")");
         exportBtn.setDisable(n == 0);
     }
 }

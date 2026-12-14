@@ -141,21 +141,27 @@ public final class AiAssistantPane extends VBox {
         setSpacing(10);
         setPadding(new Insets(18, 24, 16, 24));
 
-        // ---- 顶栏 ----
+        // ---- 顶栏（响应式防遮挡） ----
         Label title = new Label("AI 助手");
         title.getStyleClass().add("wb-page-title");
-        Label sub = new Label("零安装无线 ADB 手机智能体 · 中文剪贴板粘贴 · 国产/OpenCode 订阅模板 · 本地 MCP 网关");
+        Label sub = new Label("无线 ADB 智能体 · 国产/订阅模板 · 本地 MCP 网关");
         sub.getStyleClass().add("wb-page-sub");
+        sub.setMinWidth(0);
+        VBox titleBox = new VBox(2, title, sub);
+        titleBox.setMinWidth(0);
+        HBox.setHgrow(titleBox, Priority.ALWAYS);
 
         deviceCombo.setPromptText("目标手机");
-        deviceCombo.setPrefWidth(195);
+        deviceCombo.setMinWidth(130);
+        deviceCombo.setPrefWidth(168);
         deviceCombo.setConverter(new StringConverter<>() {
             @Override public String toString(DeviceInfo d) { return d == null ? "" : "[" + d.platform().label() + "] " + d.displayName(); }
             @Override public DeviceInfo fromString(String s) { return null; }
         });
         deviceCombo.setOnAction(e -> liveScreenPane.onDeviceChanged(deviceCombo.getValue()));
 
-        quickProfileCombo.setPrefWidth(195);
+        quickProfileCombo.setMinWidth(125);
+        quickProfileCombo.setPrefWidth(164);
         quickProfileCombo.setConverter(new StringConverter<>() {
             @Override public String toString(AgentConfigStore.LlmProfile p) { return p == null ? "未配置模型" : p.name(); }
             @Override public AgentConfigStore.LlmProfile fromString(String s) { return null; }
@@ -165,16 +171,15 @@ public final class AiAssistantPane extends VBox {
             if (p != null) config.setActiveProfileName(p.name());
         });
 
-        Button openFloatBtn = new Button("打开悬浮联控窗");
+        Button openFloatBtn = new Button("悬浮联控窗");
         openFloatBtn.getStyleClass().add("wb-btn-primary");
         openFloatBtn.setGraphic(UiIcons.stroke(UiIcons.EXTERNAL, 12, "#ffffff"));
         openFloatBtn.setMinWidth(Region.USE_PREF_SIZE);
         openFloatBtn.setOnAction(e -> openFloatingCopilot(deviceCombo.getValue()));
 
-        Region sp = new Region();
-        HBox.setHgrow(sp, Priority.ALWAYS);
-        HBox topRow = new HBox(8, new VBox(2, title, sub), sp, openFloatBtn, deviceCombo, quickProfileCombo);
+        HBox topRow = new HBox(8, titleBox, openFloatBtn, deviceCombo, quickProfileCombo);
         topRow.setAlignment(Pos.CENTER_LEFT);
+        topRow.setMinWidth(0);
 
         // ---- 4 枚二级胶囊栏 ----
         HBox navBar = new HBox(4,
@@ -249,6 +254,7 @@ public final class AiAssistantPane extends VBox {
         Button b = new Button(text);
         b.getStyleClass().add("wb-lab-tab");
         b.setGraphic(UiIcons.stroke(svg, 12.5, color));
+        b.setMinWidth(Region.USE_PREF_SIZE);
         HBox.setHgrow(b, Priority.ALWAYS);
         b.setMaxWidth(Double.MAX_VALUE);
         b.setOnAction(e -> switchTab(tab));

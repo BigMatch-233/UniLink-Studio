@@ -95,7 +95,8 @@ public class MainView {
             MonitorPane.StreamStarter hardwareStreamStarter,
             PhotoGalleryPane.Callbacks photoGalleryCallbacks,
             Supplier<GeekLabPane> geekLabPaneFactory,
-            Supplier<AiAssistantPane> aiAssistantPaneFactory) {
+            Supplier<AiAssistantPane> aiAssistantPaneFactory,
+            Function<DeviceInfo, OrionFileHubPane> fileHubFactory) {
 
         public static Callbacks simple(Consumer<DeviceInfo> onSelect,
                                        Function<String, String> connector,
@@ -106,7 +107,7 @@ public class MainView {
                     connector, disconnector, scanner, (a, c) -> "ADB 不可用",
                     List::of, d -> List.of(), (d, pkgs) -> { }, s -> { }, s -> { }, (k, v) -> { },
                     (s, cb) -> () -> { }, (d, hz, c) -> () -> { }, PhotoGalleryPane.Callbacks.noop(),
-                    () -> null, () -> null);
+                    () -> null, () -> null, d -> null);
         }
     }
 
@@ -148,8 +149,16 @@ public class MainView {
     private final Label qrStatusLabel = new Label("手机打开「无线调试 → 使用二维码配对设备」对准扫码即可自动入网");
     private volatile AutoCloseable activeQrWatcher;
 
+    // 设备中心 Orion KPI & 2 列卡片网格
+    private final Label kpiOnlineCount = new Label("0");
+    private final Label kpiOnlinePill = new Label("等待接入");
+    private final Label kpiEngineFps = new Label("60 FPS");
+    private final javafx.scene.layout.GridPane deviceCardsGrid = new javafx.scene.layout.GridPane();
+    private ScrollPane devicesScroll;
+    private Button pairTabSwitchBtn;
+
     // mDNS 发现栏
-    private final HBox mdnsContainer = new HBox(8);
+    private final FlowPane mdnsContainer = new FlowPane(8, 8);
     private final VBox mdnsCard = new VBox(8);
 
     // 应用多开页
@@ -160,8 +169,13 @@ public class MainView {
     private final Label appPageHint = new Label("请选择一台已连接的 Android 10+ 设备，点击即可在独立虚拟屏窗口启动应用");
     private List<AndroidAppCatalog.AppItem> loadedApps = List.of();
 
-    // 文件与相册页快捷容器
-    private final VBox filesDevicesBox = new VBox(10);
+    // 文件与相册页（内嵌 Orion 批量文件中心 + 无线相册）
+    private final ComboBox<DeviceInfo> fileHubDeviceCombo = new ComboBox<>();
+    private final StackPane fileHubHolder = new StackPane();
+    private OrionFileHubPane activeFileHub;
+    private String activeFileHubSerial;
+    private boolean filesModeGallery;
+    private Button filesTabFilesBtn;
     private MonitorPane monitorPane;
     private PhotoGalleryPane photoGalleryPane;
     private GeekLabPane geekLabPane;
@@ -193,7 +207,7 @@ public class MainView {
         this.cb = callbacks;
         this.appConfig = appConfig;
 
-        boolean initDark = appConfig != null && appConfig.darkMode();
+        boolean initDark = appConfig == null || appConfig.darkMode();
         WorkbenchStyles.setDark(initDark);
 
         root.getStyleClass().add("wb-root");
@@ -205,7 +219,7 @@ public class MainView {
         selectPage(Page.DEVICES);
 
         periodicRefresher = new Timeline(new KeyFrame(Duration.seconds(3), ev -> {
-            deviceList.refresh();
+            renderDeviceCardsGrid();
             if (currentPage == Page.DEVICES) {
                 refreshMdnsAsync();
             }
@@ -324,18 +338,23 @@ public class MainView {
         HBox.setHgrow(exportBtn, Priority.ALWAYS);
         HBox.setHgrow(logsBtn, Priority.ALWAYS);
 
-        VBox footerCard = new VBox(8, autoAudioCheck, autoReconnectCheck, new Separator(), utilRow);
+        Label engineBadge = new Label("● 无线引擎就绪 · 0 蓝牙依赖");
+        engineBadge.getStyleClass().add("wb-orion-delta-good");
+        engineBadge.setMaxWidth(Double.MAX_VALUE);
+        engineBadge.setAlignment(Pos.CENTER);
+
+        VBox footerCard = new VBox(8, engineBadge, autoAudioCheck, autoReconnectCheck, new Separator(), utilRow);
         footerCard.getStyleClass().add("wb-sidebar-footer-card");
 
-        VBox side = new VBox(5,
+        VBox side = new VBox(4,
                 brandHeader,
                 sec1, navDevices, navMultiApp, navSync, navFiles,
                 sec2, navMonitor, navLab, navAi,
                 vSpacer, footerCard);
         side.getStyleClass().add("wb-sidebar");
-        side.setPrefWidth(238);
-        side.setMinWidth(230);
-        side.setPadding(new Insets(16, 13, 14, 13));
+        side.setPrefWidth(222);
+        side.setMinWidth(214);
+        side.setPadding(new Insets(16, 12, 14, 12));
         return side;
     }
 
@@ -371,8 +390,12 @@ public class MainView {
         if (page == Page.MULTI_APP && appDeviceCombo.getValue() != null && loadedApps.isEmpty()) {
             loadAppsForSelectedDevice();
         }
-        if (page == Page.FILES && photoGalleryPane != null) {
-            photoGalleryPane.loadIfEmpty();
+        if (page == Page.FILES) {
+            if (filesModeGallery && photoGalleryPane != null) {
+                photoGalleryPane.loadIfEmpty();
+            } else {
+                ensureEmbeddedFileHubForSelection();
+            }
         }
         if (monitorPane != null) {
             monitorPane.setPageVisible(page == Page.MONITOR);
@@ -406,40 +429,92 @@ public class MainView {
         pages.put(Page.AI, aiAssistantPane != null ? aiAssistantPane : new VBox());
     }
 
-    // ==================== 页面 1：设备中心 ====================
+    // ==================== 页面 1：Orion 设备中心 ====================
 
     private Node buildDevicesPage() {
         Label title = new Label("设备中心");
         title.getStyleClass().add("wb-page-title");
-        Label sub = new Label("鸿蒙 & 安卓双引擎纯无线工作台 · 低延迟原声投屏 · 虚拟屏多开 · 跨端互传");
+        Label sub = new Label("无线 ADB / HDC 零线缆互联中枢");
         sub.getStyleClass().add("wb-page-sub");
+        sub.setMinWidth(0);
+        VBox titleBox = new VBox(2, title, sub);
+        titleBox.setMinWidth(0);
+        HBox.setHgrow(titleBox, Priority.ALWAYS);
 
-        bitRateField.setPrefColumnCount(3);
+        bitRateField.setPrefWidth(48);
         bitRateField.getStyleClass().add("wb-input");
-        fpsField.setPrefColumnCount(3);
+        fpsField.setPrefWidth(46);
         fpsField.getStyleClass().add("wb-input");
+        fpsField.textProperty().addListener((o, ov, nv) -> {
+            String t = nv == null ? "" : nv.trim();
+            kpiEngineFps.setText((t.isEmpty() ? "60" : t) + " FPS");
+        });
+
         Button bindHapBtn = new Button("伴侣组件");
         bindHapBtn.getStyleClass().add("wb-btn-secondary");
         bindHapBtn.setGraphic(UiIcons.stroke(UiIcons.PACKAGE, 12.5, "#818cf8"));
         bindHapBtn.setMinWidth(Region.USE_PREF_SIZE);
         bindHapBtn.setOnAction(e -> chooseAudioHap());
 
+        Button quickPairBtn = new Button("+ 扫码配对 / 无线连接");
+        quickPairBtn.getStyleClass().add("wb-btn-primary");
+        quickPairBtn.setMinWidth(Region.USE_PREF_SIZE);
+        quickPairBtn.setOnAction(e -> {
+            if (pairTabSwitchBtn != null) {
+                pairTabSwitchBtn.fire();
+            }
+            if (devicesScroll != null) {
+                devicesScroll.setVvalue(1.0);
+            }
+        });
+
         Label brLbl = new Label("码率");
         brLbl.getStyleClass().add("wb-hint");
-        Label mbpsLbl = new Label("Mbps");
-        mbpsLbl.getStyleClass().add("wb-hint");
         Label fpsLbl = new Label("帧率");
         fpsLbl.getStyleClass().add("wb-hint");
-
-        HBox qualityBar = new HBox(7, brLbl, bitRateField, mbpsLbl, fpsLbl, fpsField, bindHapBtn);
+        HBox qualityBar = new HBox(6, brLbl, bitRateField, fpsLbl, fpsField, bindHapBtn);
         qualityBar.setAlignment(Pos.CENTER_LEFT);
         qualityBar.getStyleClass().add("wb-card-compact");
+        qualityBar.setMinWidth(Region.USE_PREF_SIZE);
 
-        HBox topRow = new HBox(14, new VBox(3, title, sub), spacer(), qualityBar);
+        HBox topRow = new HBox(10, titleBox, qualityBar, quickPairBtn);
         topRow.setAlignment(Pos.CENTER_LEFT);
+        topRow.setMinWidth(0);
+
+        // 3 列 Orion 顶部 KPI Bento 卡片（复刻渲染图 1）
+        javafx.scene.layout.GridPane kpiStrip = new javafx.scene.layout.GridPane();
+        kpiStrip.setHgap(14);
+        kpiStrip.setMinWidth(0);
+        for (int i = 0; i < 3; i++) {
+            javafx.scene.layout.ColumnConstraints cc = new javafx.scene.layout.ColumnConstraints();
+            cc.setPercentWidth(100.0 / 3.0);
+            cc.setFillWidth(true);
+            cc.setHgrow(Priority.ALWAYS);
+            kpiStrip.getColumnConstraints().add(cc);
+        }
+
+        kpiOnlineCount.getStyleClass().add("wb-orion-kpi-value");
+        kpiOnlinePill.getStyleClass().add("wb-orion-delta-neutral");
+        kpiOnlinePill.setMinWidth(Region.USE_PREF_SIZE);
+        kpiStrip.add(buildOrionDeviceKpi("在线设备", kpiOnlineCount, kpiOnlinePill), 0, 0);
+
+        Label protoVal = new Label("ADB + HDC");
+        protoVal.getStyleClass().add("wb-orion-kpi-value");
+        protoVal.setStyle("-fx-font-size: 24px;");
+        Label protoPill = new Label("纯无线 · 零蓝牙");
+        protoPill.getStyleClass().add("wb-orion-delta-good");
+        protoPill.setMinWidth(Region.USE_PREF_SIZE);
+        kpiStrip.add(buildOrionDeviceKpi("无线双擎", protoVal, protoPill), 1, 0);
+
+        kpiEngineFps.getStyleClass().add("wb-orion-kpi-value");
+        Label enginePill = new Label("H.264 零拷贝");
+        enginePill.getStyleClass().add("wb-pill-harmony");
+        enginePill.setMinWidth(Region.USE_PREF_SIZE);
+        kpiStrip.add(buildOrionDeviceKpi("投屏引擎", kpiEngineFps, enginePill), 2, 0);
 
         statusLabel.getStyleClass().add("wb-status-banner");
         statusLabel.setMaxWidth(Double.MAX_VALUE);
+        statusLabel.setWrapText(true);
 
         // mDNS 自动发现浮层卡片
         Label mdnsTitle = new Label("局域网发现的无线调试设备（一键免输端口直连）");
@@ -447,6 +522,7 @@ public class MainView {
         Button rescanMdns = new Button("重新扫描");
         rescanMdns.getStyleClass().add("wb-btn-secondary");
         rescanMdns.setGraphic(UiIcons.stroke(UiIcons.REFRESH, 12, "#94a3b8"));
+        rescanMdns.setMinWidth(Region.USE_PREF_SIZE);
         rescanMdns.setOnAction(e -> refreshMdnsAsync());
         HBox mdnsHeader = new HBox(8,
                 UiIcons.badge(UiIcons.WIFI, 24, 13, "#fbbf24", "rgba(245,158,11,0.16)", 7),
@@ -458,31 +534,188 @@ public class MainView {
         mdnsCard.setVisible(false);
         mdnsCard.setManaged(false);
 
-        // 已连接设备（Hero 优先级置顶展示！）
-        Label listTitle = new Label("在线设备");
+        // 在线设备 2 列 Orion Bento 卡片矩阵（彻底消除单行 5 按钮拥挤裁切！）
+        Label listTitle = new Label("已接入设备");
         listTitle.getStyleClass().add("wb-card-title");
         audioHapStatus.getStyleClass().add("wb-hint");
         refreshAudioHapLabel();
         HBox listHeader = new HBox(8, listTitle, spacer(), audioHapStatus);
         listHeader.setAlignment(Pos.CENTER_LEFT);
 
-        configureDeviceList();
-        VBox.setVgrow(deviceList, Priority.ALWAYS);
-        deviceList.setMinHeight(170);
+        deviceCardsGrid.setHgap(14);
+        deviceCardsGrid.setVgap(14);
+        deviceCardsGrid.setMinWidth(0);
+        for (int i = 0; i < 2; i++) {
+            javafx.scene.layout.ColumnConstraints cc = new javafx.scene.layout.ColumnConstraints();
+            cc.setPercentWidth(50.0);
+            cc.setFillWidth(true);
+            cc.setHgrow(Priority.ALWAYS);
+            deviceCardsGrid.getColumnConstraints().add(cc);
+        }
+        renderDeviceCardsGrid();
 
         // 无线直连与双模式配对舱
         VBox wirelessCard = buildWirelessConnectAndPairCard();
 
-        VBox page = new VBox(13, topRow, statusLabel, mdnsCard, listHeader, deviceList, wirelessCard);
-        page.setPadding(new Insets(22, 26, 18, 26));
+        VBox scrollBody = new VBox(14, kpiStrip, statusLabel, mdnsCard, listHeader, deviceCardsGrid, wirelessCard);
+        scrollBody.setPadding(new Insets(0, 2, 18, 0));
+        scrollBody.setMinWidth(0);
+
+        devicesScroll = new ScrollPane(scrollBody);
+        devicesScroll.setFitToWidth(true);
+        devicesScroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
+        devicesScroll.getStyleClass().add("wb-scroll");
+        VBox.setVgrow(devicesScroll, Priority.ALWAYS);
+
+        VBox page = new VBox(14, topRow, devicesScroll);
+        page.setPadding(new Insets(22, 26, 16, 26));
+        page.setMinSize(0, 0);
         return page;
+    }
+
+    private VBox buildOrionDeviceKpi(String caption, Label bigVal, Label pill) {
+        Label cap = new Label(caption);
+        cap.getStyleClass().add("wb-orion-kpi-label");
+        HBox bottom = new HBox(10, bigVal, spacer(), pill);
+        bottom.setAlignment(Pos.CENTER_LEFT);
+        VBox card = new VBox(8, cap, bottom);
+        card.getStyleClass().add("wb-card");
+        card.setPadding(new Insets(14, 18, 14, 18));
+        card.setMinWidth(0);
+        return card;
+    }
+
+    private void renderDeviceCardsGrid() {
+        deviceCardsGrid.getChildren().clear();
+        if (devices.isEmpty()) {
+            VBox emptyCard = buildEmptyState(
+                    UiIcons.SMARTPHONE, "#818cf8", "rgba(99,102,241,0.15)",
+                    "暂无在线设备",
+                    "在下方使用无线直连、安卓扫码配对，或插入 USB 数据线即可自动接入");
+            emptyCard.getStyleClass().add("wb-card");
+            deviceCardsGrid.add(emptyCard, 0, 0, 2, 1);
+            return;
+        }
+        for (int i = 0; i < devices.size(); i++) {
+            DeviceInfo item = devices.get(i);
+            deviceCardsGrid.add(buildOrionDeviceCard(item), i % 2, i / 2);
+        }
+    }
+
+    private VBox buildOrionDeviceCard(DeviceInfo item) {
+        StackPane emblem = item.isAndroid()
+                ? UiIcons.badge(UiIcons.SMARTPHONE, 42, 20, "#34d399", "rgba(16,185,129,0.16)", 12)
+                : UiIcons.badge(UiIcons.SMARTPHONE, 42, 20, "#60a5fa", "rgba(59,130,246,0.16)", 12);
+
+        String displayName = (item.model() == null || item.model().isBlank()) ? item.serial() : item.model();
+        Label nameLbl = new Label(displayName);
+        nameLbl.getStyleClass().add("wb-device-name");
+        nameLbl.setMinWidth(0);
+
+        Label platformPill = new Label(item.isAndroid()
+                ? (item.isWireless() ? "Android · 无线 ADB" : "Android · USB ADB")
+                : (item.isWireless() ? "HarmonyOS · 无线 HDC" : "HarmonyOS · USB HDC"));
+        platformPill.getStyleClass().add(item.isAndroid() ? "wb-pill-android" : "wb-pill-harmony");
+        platformPill.setMinWidth(Region.USE_PREF_SIZE);
+
+        Label connPill = new Label(item.isWireless() ? "WIRELESS" : "USB");
+        connPill.getStyleClass().add("wb-pill-conn");
+        connPill.setMinWidth(Region.USE_PREF_SIZE);
+
+        VBox nameCol = new VBox(4, nameLbl, platformPill);
+        nameCol.setMinWidth(0);
+        HBox.setHgrow(nameCol, Priority.ALWAYS);
+
+        HBox head = new HBox(12, emblem, nameCol, connPill);
+        head.setAlignment(Pos.CENTER_LEFT);
+
+        var diag = DiagnosticRegistry.get(item.serial(), item.model());
+        int unread = diag == null ? 0 : diag.unreadErrors();
+        if (unread > 0) {
+            Label diagBadge = new Label(unread + " 异常");
+            diagBadge.getStyleClass().add("wb-diag-badge");
+            diagBadge.setMinWidth(Region.USE_PREF_SIZE);
+            diagBadge.setOnMouseClicked(e -> {
+                e.consume();
+                exportDiagnostics(Set.of(item.serial()));
+            });
+            head.getChildren().add(diagBadge);
+        }
+
+        Label serialLine = new Label("设备标识：" + item.serial());
+        serialLine.getStyleClass().add("wb-mono-sub");
+        Label channelLine = new Label("传输模式：" + (item.isWireless() ? "局域网高速直连 · 低延迟音画同步" : "USB 备选通道"));
+        channelLine.getStyleClass().add("wb-hint");
+        VBox metaLines = new VBox(3, serialLine, channelLine);
+
+        Button mirrorBtn = new Button("无线投屏");
+        mirrorBtn.getStyleClass().add("wb-btn-primary");
+        mirrorBtn.setGraphic(UiIcons.stroke(UiIcons.CAST, 12.5, "#ffffff"));
+        mirrorBtn.setMinWidth(Region.USE_PREF_SIZE);
+        mirrorBtn.setOnAction(e -> cb.onMirror().accept(item));
+
+        Button audioOnlyBtn = new Button("仅听声");
+        audioOnlyBtn.getStyleClass().add("wb-btn-secondary");
+        audioOnlyBtn.setGraphic(UiIcons.stroke(UiIcons.HEADPHONES, 12.5, "#94a3b8"));
+        audioOnlyBtn.setMinWidth(Region.USE_PREF_SIZE);
+        audioOnlyBtn.setOnAction(e -> cb.onAudioOnly().accept(item));
+
+        Button filesBtn = new Button("批量文件");
+        filesBtn.getStyleClass().add("wb-btn-secondary");
+        filesBtn.setGraphic(UiIcons.stroke(UiIcons.FOLDER, 12.5, "#94a3b8"));
+        filesBtn.setMinWidth(Region.USE_PREF_SIZE);
+        filesBtn.setOnAction(e -> {
+            fileHubDeviceCombo.setValue(item);
+            if (filesTabFilesBtn != null) {
+                filesTabFilesBtn.fire();
+            }
+            selectPage(Page.FILES);
+        });
+
+        FlowPane actions = new FlowPane(8, 8, mirrorBtn, audioOnlyBtn, filesBtn);
+        if (item.isAndroid()) {
+            Button multiAppBtn = new Button("应用多开");
+            multiAppBtn.getStyleClass().add("wb-btn-emerald");
+            multiAppBtn.setGraphic(UiIcons.stroke(UiIcons.LAYERS, 12.5, "#34d399"));
+            multiAppBtn.setMinWidth(Region.USE_PREF_SIZE);
+            multiAppBtn.setOnAction(e -> {
+                appDeviceCombo.setValue(item);
+                loadedApps = List.of();
+                selectPage(Page.MULTI_APP);
+                loadAppsForSelectedDevice();
+            });
+            Button aiBtn = new Button("AI 悬浮窗");
+            aiBtn.getStyleClass().add("wb-btn-soft");
+            aiBtn.setGraphic(UiIcons.stroke(UiIcons.BOT, 12.5, "#a5b4fc"));
+            aiBtn.setMinWidth(Region.USE_PREF_SIZE);
+            aiBtn.setOnAction(e -> {
+                if (aiAssistantPane != null) {
+                    aiAssistantPane.openFloatingCopilot(item);
+                }
+            });
+            actions.getChildren().addAll(multiAppBtn, aiBtn);
+        }
+
+        VBox card = new VBox(12, head, metaLines, actions);
+        card.getStyleClass().add("wb-orion-device-card");
+        card.setMinWidth(0);
+        card.setMaxWidth(Double.MAX_VALUE);
+        card.setOnMouseClicked(e -> {
+            if (e.getClickCount() == 2) {
+                cb.onMirror().accept(item);
+            }
+        });
+        return card;
     }
 
     private VBox buildWirelessConnectAndPairCard() {
         Button tabConnect = new Button("无线直连（鸿蒙 / 安卓）");
         tabConnect.setGraphic(UiIcons.stroke(UiIcons.WIFI, 12.5, "#818cf8"));
+        tabConnect.setMinWidth(Region.USE_PREF_SIZE);
         Button tabPair = new Button("安卓首次配对（二维码 + 配对码）");
         tabPair.setGraphic(UiIcons.stroke(UiIcons.QR_CODE, 12.5, "#34d399"));
+        tabPair.setMinWidth(Region.USE_PREF_SIZE);
+        this.pairTabSwitchBtn = tabPair;
         tabConnect.getStyleClass().addAll("wb-seg-btn", "wb-seg-btn-active");
         tabPair.getStyleClass().add("wb-seg-btn");
         HBox segBar = new HBox(4, tabConnect, tabPair);
@@ -772,11 +1005,13 @@ public class MainView {
     private Node buildMultiAppPage() {
         Label title = new Label("应用多开");
         title.getStyleClass().add("wb-page-title");
-        Label sub = new Label("基于 Android 10+ 独立虚拟显示屏，在 Mac 桌面并行运行多个手机 App 窗口，与手机主屏互不干扰");
+        Label sub = new Label("基于 Android 10+ 独立虚拟显示屏，在电脑桌面并行运行多个手机 App 窗口，与手机主屏互不干扰");
         sub.getStyleClass().add("wb-page-sub");
+        sub.setWrapText(true);
 
         appDeviceCombo.setPromptText("选择已连接安卓设备");
-        appDeviceCombo.setPrefWidth(230);
+        appDeviceCombo.setMinWidth(150);
+        appDeviceCombo.setPrefWidth(215);
         appDeviceCombo.setConverter(new StringConverter<>() {
             @Override
             public String toString(DeviceInfo d) {
@@ -893,10 +1128,12 @@ public class MainView {
 
         Label name = new Label(app.label());
         name.getStyleClass().add("wb-row-title");
+        name.setMinWidth(0);
         name.setMaxWidth(Double.MAX_VALUE);
         name.setTooltip(new Tooltip(app.label() + "\n" + app.packageName()));
         Label pkg = new Label(app.packageName());
         pkg.getStyleClass().add("wb-mono-sub");
+        pkg.setMinWidth(0);
         pkg.setMaxWidth(Double.MAX_VALUE);
         VBox info = new VBox(3, name, pkg);
         info.setMinWidth(0);
@@ -905,14 +1142,15 @@ public class MainView {
         Button launch = new Button("启动");
         launch.getStyleClass().add("wb-btn-soft");
         launch.setMinWidth(Region.USE_PREF_SIZE);
+        launch.setPrefWidth(Region.USE_COMPUTED_SIZE);
         launch.setOnAction(e -> cb.onLaunchVirtualApp().accept(dev, app));
 
         HBox card = new HBox(11, iconNode, info, launch);
         card.getStyleClass().add("wb-app-card");
         card.setAlignment(Pos.CENTER_LEFT);
-        card.setPrefWidth(242);
-        card.setMinWidth(242);
-        card.setMaxWidth(242);
+        card.setPrefWidth(262);
+        card.setMinWidth(246);
+        card.setMaxWidth(262);
         return card;
     }
 
@@ -963,11 +1201,11 @@ public class MainView {
         autoOtp.setSelected(appConfig == null || appConfig.autoCopyOtp());
         autoOtp.setOnAction(e -> cb.onSyncOptionChanged().accept("autoCopyOtp", autoOtp.isSelected()));
 
-        CheckBox desktopPopup = new CheckBox("macOS 横幅提醒");
+        CheckBox desktopPopup = new CheckBox("系统横幅提醒");
         desktopPopup.setSelected(appConfig == null || appConfig.desktopNotifyPopup());
         desktopPopup.setOnAction(e -> cb.onSyncOptionChanged().accept("desktopNotifyPopup", desktopPopup.isSelected()));
 
-        CheckBox autoClip = new CheckBox("Mac 剪贴板自动推送手机");
+        CheckBox autoClip = new CheckBox("电脑剪贴板自动推送手机");
         autoClip.setSelected(appConfig == null || appConfig.autoClipboardSync());
         autoClip.setOnAction(e -> cb.onSyncOptionChanged().accept("autoClipboardSync", autoClip.isSelected()));
 
@@ -981,7 +1219,12 @@ public class MainView {
             updateNotifyBadge();
         });
 
-        HBox toggleBar = new HBox(14, enableNotify, autoOtp, desktopPopup, autoClip, spacer(), clearBtn);
+        FlowPane checksWrap = new FlowPane(14, 8, enableNotify, autoOtp, desktopPopup, autoClip);
+        checksWrap.setAlignment(Pos.CENTER_LEFT);
+        checksWrap.setMinWidth(0);
+        HBox.setHgrow(checksWrap, Priority.ALWAYS);
+
+        HBox toggleBar = new HBox(12, checksWrap, clearBtn);
         toggleBar.setAlignment(Pos.CENTER_LEFT);
         toggleBar.getStyleClass().add("wb-card-compact");
 
@@ -1046,6 +1289,7 @@ public class MainView {
             }
         });
         VBox leftCol = new VBox(10, leftHeader, notifyList);
+        leftCol.setMinWidth(0);
         VBox.setVgrow(notifyList, Priority.ALWAYS);
         HBox.setHgrow(leftCol, Priority.ALWAYS);
 
@@ -1098,6 +1342,7 @@ public class MainView {
             }
         });
         VBox rightCol = new VBox(10, rightHeader, clipList);
+        rightCol.setMinWidth(0);
         VBox.setVgrow(clipList, Priority.ALWAYS);
         HBox.setHgrow(rightCol, Priority.ALWAYS);
 
@@ -1109,108 +1354,148 @@ public class MainView {
         return page;
     }
 
-    // ==================== 页面 4：无线相册与文件管理 ====================
+    // ==================== 页面 4：Orion 批量文件传输中心 + 无线相册 ====================
 
     private Node buildFilesPage() {
-        Label title = new Label("相册与文件");
+        Label title = new Label("相册与批量文件");
         title.getStyleClass().add("wb-page-title");
-        Label sub = new Label("安卓硬件加速缩略图相册墙与全目录读写 · 鸿蒙图库「系统分享 → UniLink 伴侣」秒传");
+        Label sub = new Label("3 路并发批量导入导出 · 文件夹递归传输 · 无线高清相册墙");
         sub.getStyleClass().add("wb-page-sub");
+        sub.setMinWidth(0);
+        VBox titleBox = new VBox(2, title, sub);
+        titleBox.setMinWidth(0);
+        HBox.setHgrow(titleBox, Priority.ALWAYS);
 
-        Button openMacDir = new Button("接收目录");
-        openMacDir.getStyleClass().add("wb-btn-soft");
-        openMacDir.setGraphic(UiIcons.stroke(UiIcons.EXTERNAL, 12, "#a5b4fc"));
-        openMacDir.setMinWidth(Region.USE_PREF_SIZE);
-        openMacDir.setOnAction(e -> openDownloadsDir());
+        fileHubDeviceCombo.setPromptText("选择手机设备");
+        fileHubDeviceCombo.setMinWidth(135);
+        fileHubDeviceCombo.setPrefWidth(190);
+        fileHubDeviceCombo.setConverter(new StringConverter<>() {
+            @Override
+            public String toString(DeviceInfo d) {
+                return d == null ? "" : "[" + d.platform().label() + "] " + d.displayName();
+            }
 
+            @Override
+            public DeviceInfo fromString(String s) {
+                return null;
+            }
+        });
+        fileHubDeviceCombo.setOnAction(e -> {
+            if (!filesModeGallery) {
+                ensureEmbeddedFileHubForSelection();
+            }
+        });
+
+        Button tabFiles = new Button("批量文件");
+        tabFiles.setGraphic(UiIcons.stroke(UiIcons.FOLDER, 12.5, "#38bdf8"));
+        this.filesTabFilesBtn = tabFiles;
         Button tabGallery = new Button("无线相册");
-        tabGallery.setGraphic(UiIcons.stroke(UiIcons.IMAGE, 12.5, "#38bdf8"));
-        Button tabFiles = new Button("文件管理");
-        tabFiles.setGraphic(UiIcons.stroke(UiIcons.FOLDER, 12.5, "#94a3b8"));
-        tabGallery.getStyleClass().addAll("wb-seg-btn", "wb-seg-btn-active");
-        tabFiles.getStyleClass().add("wb-seg-btn");
-        tabGallery.setMinWidth(Region.USE_PREF_SIZE);
+        tabGallery.setGraphic(UiIcons.stroke(UiIcons.IMAGE, 12.5, "#a78bfa"));
+        tabFiles.getStyleClass().addAll("wb-seg-btn", "wb-seg-btn-active");
+        tabGallery.getStyleClass().add("wb-seg-btn");
         tabFiles.setMinWidth(Region.USE_PREF_SIZE);
-        HBox segBar = new HBox(4, tabGallery, tabFiles);
+        tabGallery.setMinWidth(Region.USE_PREF_SIZE);
+        HBox segBar = new HBox(3, tabFiles, tabGallery);
         segBar.getStyleClass().add("wb-seg-bar");
         segBar.setMinWidth(Region.USE_PREF_SIZE);
 
-        VBox titleBox = new VBox(3, title, sub);
-        titleBox.setMinWidth(0);
-        HBox.setHgrow(titleBox, Priority.ALWAYS);
-        HBox header = new HBox(12, titleBox, segBar, openMacDir);
+        Button popoutBtn = new Button("独立窗口");
+        popoutBtn.getStyleClass().add("wb-btn-secondary");
+        popoutBtn.setGraphic(UiIcons.stroke(UiIcons.EXTERNAL, 12, "#94a3b8"));
+        popoutBtn.setMinWidth(Region.USE_PREF_SIZE);
+        popoutBtn.setOnAction(e -> {
+            DeviceInfo d = fileHubDeviceCombo.getValue();
+            if (d != null) {
+                cb.onOpenFiles().accept(d);
+            }
+        });
+
+        HBox header = new HBox(10, titleBox, fileHubDeviceCombo, segBar, popoutBtn);
         header.setAlignment(Pos.CENTER_LEFT);
+        header.setMinWidth(0);
+
+        fileHubHolder.setMinSize(0, 0);
+        VBox.setVgrow(fileHubHolder, Priority.ALWAYS);
 
         photoGalleryPane = new PhotoGalleryPane(cb.photoGalleryCallbacks());
+        photoGalleryPane.setVisible(false);
+        photoGalleryPane.setManaged(false);
         VBox.setVgrow(photoGalleryPane, Priority.ALWAYS);
 
-        refreshFilesDevicesList();
-        ScrollPane filesScroll = new ScrollPane(filesDevicesBox);
-        filesScroll.setFitToWidth(true);
-        filesScroll.getStyleClass().add("wb-scroll");
-        filesScroll.setVisible(false);
-        filesScroll.setManaged(false);
-        VBox.setVgrow(filesScroll, Priority.ALWAYS);
-
-        tabGallery.setOnAction(e -> {
-            tabGallery.getStyleClass().add("wb-seg-btn-active");
-            tabFiles.getStyleClass().remove("wb-seg-btn-active");
-            photoGalleryPane.setVisible(true);
-            photoGalleryPane.setManaged(true);
-            filesScroll.setVisible(false);
-            filesScroll.setManaged(false);
-            photoGalleryPane.loadIfEmpty();
-        });
         tabFiles.setOnAction(e -> {
+            filesModeGallery = false;
             tabFiles.getStyleClass().add("wb-seg-btn-active");
             tabGallery.getStyleClass().remove("wb-seg-btn-active");
+            fileHubDeviceCombo.setVisible(true);
+            fileHubDeviceCombo.setManaged(true);
+            fileHubHolder.setVisible(true);
+            fileHubHolder.setManaged(true);
             photoGalleryPane.setVisible(false);
             photoGalleryPane.setManaged(false);
-            filesScroll.setVisible(true);
-            filesScroll.setManaged(true);
+            ensureEmbeddedFileHubForSelection();
+        });
+        tabGallery.setOnAction(e -> {
+            filesModeGallery = true;
+            tabGallery.getStyleClass().add("wb-seg-btn-active");
+            tabFiles.getStyleClass().remove("wb-seg-btn-active");
+            fileHubDeviceCombo.setVisible(false);
+            fileHubDeviceCombo.setManaged(false);
+            fileHubHolder.setVisible(false);
+            fileHubHolder.setManaged(false);
+            photoGalleryPane.setVisible(true);
+            photoGalleryPane.setManaged(true);
+            photoGalleryPane.loadIfEmpty();
         });
 
-        StackPane body = new StackPane(photoGalleryPane, filesScroll);
+        ensureEmbeddedFileHubForSelection();
+
+        StackPane body = new StackPane(fileHubHolder, photoGalleryPane);
+        body.setMinSize(0, 0);
         VBox.setVgrow(body, Priority.ALWAYS);
 
-        VBox page = new VBox(13, header, body);
-        page.setPadding(new Insets(22, 26, 18, 26));
+        VBox page = new VBox(12, header, body);
+        page.setPadding(new Insets(20, 24, 14, 24));
+        page.setMinSize(0, 0);
         return page;
     }
 
-    private void refreshFilesDevicesList() {
-        filesDevicesBox.getChildren().clear();
-        if (devices.isEmpty()) {
-            filesDevicesBox.getChildren().add(buildEmptyState(
+    private void ensureEmbeddedFileHubForSelection() {
+        DeviceInfo selected = fileHubDeviceCombo.getValue();
+        if (selected == null) {
+            closeActiveFileHub();
+            VBox empty = buildEmptyState(
                     UiIcons.FOLDER, "#38bdf8", "rgba(56,189,248,0.15)",
                     "暂无已连接设备",
-                    "请先在「设备中心」接入鸿蒙或安卓手机，即可打开独立双栏无线文件管理器"));
+                    "请先在「设备中心」接入鸿蒙或安卓手机，即可使用 3 路并发批量文件与文件夹传输");
+            empty.getStyleClass().add("wb-card");
+            fileHubHolder.getChildren().setAll(empty);
             return;
         }
-        for (DeviceInfo d : devices) {
-            StackPane icon = d.isAndroid()
-                    ? UiIcons.badge(UiIcons.FOLDER, 40, 18, "#34d399", "rgba(16,185,129,0.16)", 11)
-                    : UiIcons.badge(UiIcons.FOLDER, 40, 18, "#60a5fa", "rgba(59,130,246,0.16)", 11);
-            Label pill = new Label(d.platform().label());
-            pill.getStyleClass().add(d.isAndroid() ? "wb-pill-android" : "wb-pill-harmony");
-            Label name = new Label(d.displayName());
-            name.getStyleClass().add("wb-device-name");
-            Label desc = new Label(d.isAndroid()
-                    ? "直连访问 /sdcard 全目录 · Finder 拖拽上传 · 批量下载与双击预览"
-                    : "联动「UniLink 伴侣」双向高速无线收发 · 支持 /data/local/tmp 直传");
-            desc.getStyleClass().add("wb-hint");
-            Button openBtn = new Button("打开文件管理器");
-            openBtn.getStyleClass().add("wb-btn-primary");
-            openBtn.setGraphic(UiIcons.stroke(UiIcons.FOLDER, 12.5, "#ffffff"));
-            openBtn.setMinWidth(Region.USE_PREF_SIZE);
-            openBtn.setOnAction(e -> cb.onOpenFiles().accept(d));
+        if (activeFileHub != null && selected.serial().equals(activeFileHubSerial)) {
+            return;
+        }
+        closeActiveFileHub();
+        OrionFileHubPane hub = cb.fileHubFactory() != null ? cb.fileHubFactory().apply(selected) : null;
+        if (hub == null) {
+            VBox fallback = buildEmptyState(
+                    UiIcons.FOLDER, "#38bdf8", "rgba(56,189,248,0.15)",
+                    selected.displayName(),
+                    "点击右上角「独立窗口」打开批量文件传输器");
+            fallback.getStyleClass().add("wb-card");
+            fileHubHolder.getChildren().setAll(fallback);
+            return;
+        }
+        activeFileHub = hub;
+        activeFileHubSerial = selected.serial();
+        fileHubHolder.getChildren().setAll(hub);
+    }
 
-            HBox top = new HBox(8, name, pill);
-            top.setAlignment(Pos.CENTER_LEFT);
-            HBox card = new HBox(12, icon, new VBox(4, top, desc), spacer(), openBtn);
-            card.setAlignment(Pos.CENTER_LEFT);
-            card.getStyleClass().add("wb-device-card");
-            filesDevicesBox.getChildren().add(card);
+    private void closeActiveFileHub() {
+        OrionFileHubPane old = activeFileHub;
+        activeFileHub = null;
+        activeFileHubSerial = null;
+        if (old != null) {
+            old.close();
         }
     }
 
@@ -1243,6 +1528,18 @@ public class MainView {
         deviceCountBadge.setText(String.valueOf(list.size()));
         deviceCountBadge.setVisible(!list.isEmpty());
         deviceCountBadge.setManaged(!list.isEmpty());
+
+        kpiOnlineCount.setText(String.valueOf(list.size()));
+        kpiOnlinePill.getStyleClass().removeAll("wb-orion-delta-good", "wb-orion-delta-neutral");
+        if (list.isEmpty()) {
+            kpiOnlinePill.setText("等待接入");
+            kpiOnlinePill.getStyleClass().add("wb-orion-delta-neutral");
+        } else {
+            kpiOnlinePill.setText("● 已连接");
+            kpiOnlinePill.getStyleClass().add("wb-orion-delta-good");
+        }
+        renderDeviceCardsGrid();
+
         statusLabel.setText(list.isEmpty()
                 ? "等待设备接入 · 支持无线直连、Android 扫码配对、mDNS 零配置自动发现或 USB 数据线"
                 : "● 已在线 " + list.size() + " 台设备 · 双击任意设备卡片即可立即发起高清原声投屏");
@@ -1260,7 +1557,21 @@ public class MainView {
             loadedApps = List.of();
             renderAppGrid();
         }
-        refreshFilesDevicesList();
+
+        DeviceInfo prevFileDev = fileHubDeviceCombo.getValue();
+        fileHubDeviceCombo.getItems().setAll(list);
+        if (prevFileDev != null && list.stream().anyMatch(d -> d.serial().equals(prevFileDev.serial()))) {
+            fileHubDeviceCombo.setValue(list.stream()
+                    .filter(d -> d.serial().equals(prevFileDev.serial())).findFirst().orElse(null));
+        } else if (!list.isEmpty()) {
+            DeviceInfo preferred = list.stream().filter(DeviceInfo::isAndroid).findFirst().orElse(list.get(0));
+            fileHubDeviceCombo.setValue(preferred);
+        } else {
+            fileHubDeviceCombo.setValue(null);
+        }
+        if (currentPage == Page.FILES && !filesModeGallery) {
+            ensureEmbeddedFileHubForSelection();
+        }
         if (monitorPane != null) {
             monitorPane.setDevices(list);
         }
@@ -1478,6 +1789,7 @@ public class MainView {
     public void dispose() {
         stopQrWatcher();
         periodicRefresher.stop();
+        closeActiveFileHub();
         if (monitorPane != null) {
             monitorPane.stop();
         }

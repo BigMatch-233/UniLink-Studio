@@ -36,7 +36,7 @@ public final class AppConfig {
     private String audioHapPath = "";
     private int restoreVolume = 5;
     private int macAudioGainPercent = 100;
-    private boolean darkMode = false;
+    private boolean darkMode = true;
 
     private AppConfig(Path file) {
         this.file = file;
@@ -74,7 +74,7 @@ public final class AppConfig {
             cfg.audioHapPath = p.getProperty("audioHapPath", "").trim();
             cfg.restoreVolume = clamp(parseInt(p.getProperty("restoreVolume"), 5), 0, 15);
             cfg.macAudioGainPercent = clamp(parseInt(p.getProperty("macAudioGainPercent"), 100), 0, 200);
-            cfg.darkMode = Boolean.parseBoolean(p.getProperty("darkMode", "false"));
+            cfg.darkMode = Boolean.parseBoolean(p.getProperty("darkMode", "true"));
         } catch (IOException e) {
             log.warn("load config failed, using defaults: {}", e.toString());
         }

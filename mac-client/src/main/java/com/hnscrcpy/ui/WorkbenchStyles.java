@@ -15,7 +15,7 @@ import java.util.function.Consumer;
  */
 public final class WorkbenchStyles {
 
-    private static volatile boolean dark = false;
+    private static volatile boolean dark = true;
     private static final List<Consumer<Boolean>> LISTENERS = new CopyOnWriteArrayList<>();
 
     private WorkbenchStyles() {
@@ -51,11 +51,11 @@ public final class WorkbenchStyles {
         return UiStyles.dataUrl(darkMode ? DARK_CSS : LIGHT_CSS);
     }
 
-    // ==================== OBSIDIAN STUDIO DARK (Linear / Raycast / Sensei) ====================
+    // ==================== ORION OBSIDIAN DARK (Orion · Linear · Raycast) ====================
 
     static final String DARK_CSS = """
             .root, .wb-root {
-                -fx-background-color: #0b0e14;
+                -fx-background-color: #0a0b0f;
                 -fx-font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC", "Segoe UI", "Microsoft YaHei UI", sans-serif;
             }
             .label {
@@ -64,47 +64,47 @@ public final class WorkbenchStyles {
 
             /* ---- 左侧导航舱 ---- */
             .wb-sidebar {
-                -fx-background-color: linear-gradient(to bottom, #10141f, #0d1019);
-                -fx-border-color: #1c2233;
+                -fx-background-color: #0d0f16;
+                -fx-border-color: #1b2030;
                 -fx-border-width: 0 1 0 0;
             }
             .wb-logo-box {
                 -fx-background-color: linear-gradient(to bottom right, #6366f1, #8b5cf6);
-                -fx-background-radius: 11;
-                -fx-min-width: 36;
-                -fx-min-height: 36;
-                -fx-max-width: 36;
-                -fx-max-height: 36;
+                -fx-background-radius: 10;
+                -fx-min-width: 34;
+                -fx-min-height: 34;
+                -fx-max-width: 34;
+                -fx-max-height: 34;
                 -fx-alignment: center;
-                -fx-effect: dropshadow(gaussian, rgba(99,102,241,0.45), 14, 0, 0, 3);
+                -fx-effect: dropshadow(gaussian, rgba(99,102,241,0.42), 14, 0, 0, 2);
             }
             .wb-logo-letter {
                 -fx-text-fill: #ffffff;
-                -fx-font-size: 17px;
+                -fx-font-size: 16.5px;
                 -fx-font-weight: 800;
             }
             .wb-brand-title {
-                -fx-font-size: 16.5px;
+                -fx-font-size: 16px;
                 -fx-font-weight: 800;
                 -fx-text-fill: #f8fafc;
             }
             .wb-brand-ver {
-                -fx-background-color: rgba(99,102,241,0.20);
-                -fx-text-fill: #a5b4fc;
-                -fx-border-color: rgba(129,140,248,0.30);
-                -fx-border-radius: 6;
-                -fx-background-radius: 6;
-                -fx-font-size: 9.5px;
+                -fx-background-color: rgba(148,163,184,0.12);
+                -fx-text-fill: #94a3b8;
+                -fx-border-color: rgba(148,163,184,0.20);
+                -fx-border-radius: 5;
+                -fx-background-radius: 5;
+                -fx-font-size: 9px;
                 -fx-font-weight: bold;
                 -fx-padding: 1 6 1 6;
             }
             .wb-brand-sub {
-                -fx-font-size: 11px;
-                -fx-text-fill: #64748b;
+                -fx-font-size: 10.5px;
+                -fx-text-fill: #647087;
             }
             .wb-theme-btn {
-                -fx-background-color: #161b29;
-                -fx-border-color: #242c42;
+                -fx-background-color: #11131b;
+                -fx-border-color: #1e2330;
                 -fx-border-radius: 8;
                 -fx-background-radius: 8;
                 -fx-min-width: 30;
@@ -114,48 +114,47 @@ public final class WorkbenchStyles {
                 -fx-cursor: hand;
             }
             .wb-theme-btn:hover {
-                -fx-background-color: #1f263a;
-                -fx-border-color: #4f46e5;
+                -fx-background-color: #181c28;
+                -fx-border-color: #6366f1;
             }
             .wb-nav-section {
-                -fx-font-size: 10px;
+                -fx-font-size: 9.5px;
                 -fx-font-weight: bold;
-                -fx-text-fill: #52607a;
-                -fx-padding: 10 0 3 10;
+                -fx-text-fill: #4f596e;
+                -fx-padding: 12 0 4 10;
             }
             .wb-nav-btn {
                 -fx-background-color: transparent;
-                -fx-text-fill: #94a3b8;
+                -fx-text-fill: #8a94a6;
                 -fx-font-size: 13px;
                 -fx-alignment: CENTER_LEFT;
                 -fx-background-radius: 10;
                 -fx-border-radius: 10;
                 -fx-border-color: transparent;
                 -fx-border-width: 1;
-                -fx-padding: 7 10 7 10;
+                -fx-padding: 8 11 8 11;
                 -fx-cursor: hand;
             }
             .wb-nav-btn .label {
-                -fx-text-fill: #94a3b8;
+                -fx-text-fill: #8a94a6;
                 -fx-font-size: 13px;
             }
             .wb-nav-btn:hover {
-                -fx-background-color: rgba(255,255,255,0.04);
+                -fx-background-color: rgba(255,255,255,0.035);
             }
             .wb-nav-btn:hover .label {
                 -fx-text-fill: #e2e8f0;
             }
             .wb-nav-btn-active {
-                -fx-background-color: linear-gradient(to right, rgba(99,102,241,0.20), rgba(99,102,241,0.07));
-                -fx-border-color: rgba(129,140,248,0.28);
-                -fx-effect: dropshadow(gaussian, rgba(0,0,0,0.25), 8, 0, 0, 2);
+                -fx-background-color: linear-gradient(to right, rgba(99,102,241,0.18), rgba(99,102,241,0.06));
+                -fx-border-color: rgba(129,140,248,0.24);
             }
             .wb-nav-btn-active .label {
                 -fx-text-fill: #f8fafc;
                 -fx-font-weight: bold;
             }
             .wb-nav-btn-active:hover {
-                -fx-background-color: linear-gradient(to right, rgba(99,102,241,0.24), rgba(99,102,241,0.10));
+                -fx-background-color: linear-gradient(to right, rgba(99,102,241,0.22), rgba(99,102,241,0.09));
             }
             .wb-nav-badge {
                 -fx-background-color: #6366f1;
@@ -166,17 +165,17 @@ public final class WorkbenchStyles {
                 -fx-padding: 1 7 1 7;
             }
             .wb-nav-badge-muted {
-                -fx-background-color: #1b2234;
-                -fx-text-fill: #64748b;
+                -fx-background-color: #161a26;
+                -fx-text-fill: #647087;
                 -fx-font-size: 9.5px;
                 -fx-background-radius: 6;
                 -fx-padding: 1 6 1 6;
             }
             .wb-sidebar-footer-card {
-                -fx-background-color: #131826;
-                -fx-border-color: #1e263b;
-                -fx-border-radius: 11;
-                -fx-background-radius: 11;
+                -fx-background-color: #11131b;
+                -fx-border-color: #1c212e;
+                -fx-border-radius: 12;
+                -fx-background-radius: 12;
                 -fx-padding: 10;
             }
 
@@ -188,11 +187,11 @@ public final class WorkbenchStyles {
             }
             .wb-page-sub {
                 -fx-font-size: 12px;
-                -fx-text-fill: #64748b;
+                -fx-text-fill: #6b768b;
             }
             .wb-status-banner {
-                -fx-background-color: rgba(99,102,241,0.10);
-                -fx-border-color: rgba(99,102,241,0.24);
+                -fx-background-color: rgba(99,102,241,0.09);
+                -fx-border-color: rgba(99,102,241,0.22);
                 -fx-border-radius: 10;
                 -fx-background-radius: 10;
                 -fx-text-fill: #c7d2fe;
@@ -200,26 +199,26 @@ public final class WorkbenchStyles {
                 -fx-padding: 8 13 8 13;
             }
 
-            /* ---- Bento 悬浮卡片矩阵 ---- */
+            /* ---- Orion Bento 悬浮卡片矩阵 ---- */
             .wb-card {
-                -fx-background-color: #131824;
-                -fx-background-radius: 14;
-                -fx-border-color: #1f273b;
-                -fx-border-radius: 14;
+                -fx-background-color: #11131b;
+                -fx-background-radius: 16;
+                -fx-border-color: #1e2330;
+                -fx-border-radius: 16;
                 -fx-border-width: 1;
-                -fx-padding: 15 17 15 17;
-                -fx-effect: dropshadow(gaussian, rgba(0,0,0,0.30), 16, 0, 0, 4);
+                -fx-padding: 18 20 18 20;
+                -fx-effect: dropshadow(gaussian, rgba(0,0,0,0.34), 18, 0, 0, 4);
             }
             .wb-card-compact {
-                -fx-background-color: #131824;
+                -fx-background-color: #11131b;
                 -fx-background-radius: 12;
-                -fx-border-color: #1f273b;
+                -fx-border-color: #1e2330;
                 -fx-border-radius: 12;
                 -fx-border-width: 1;
-                -fx-padding: 9 13 9 13;
+                -fx-padding: 8 12 8 12;
             }
             .wb-card-title {
-                -fx-font-size: 13px;
+                -fx-font-size: 13.5px;
                 -fx-font-weight: bold;
                 -fx-text-fill: #f1f5f9;
             }
@@ -234,41 +233,44 @@ public final class WorkbenchStyles {
             }
             .wb-hint {
                 -fx-font-size: 11.5px;
-                -fx-text-fill: #64748b;
+                -fx-text-fill: #6b768b;
             }
             .wb-mono-sub {
                 -fx-font-family: "SF Mono", "Menlo", "Consolas", monospace;
                 -fx-font-size: 11px;
-                -fx-text-fill: #64748b;
+                -fx-text-fill: #6b768b;
             }
 
             /* ---- Segmented 分段控制器 ---- */
             .wb-seg-bar {
-                -fx-background-color: #0e121c;
-                -fx-border-color: #1d2436;
+                -fx-background-color: #11131b;
+                -fx-border-color: #1e2330;
                 -fx-border-radius: 10;
                 -fx-background-radius: 10;
                 -fx-padding: 3;
             }
             .wb-seg-btn {
                 -fx-background-color: transparent;
-                -fx-text-fill: #8896ab;
+                -fx-text-fill: #8a94a6;
                 -fx-font-size: 12px;
                 -fx-font-weight: 600;
                 -fx-background-radius: 7;
-                -fx-padding: 5 13 5 13;
+                -fx-border-radius: 7;
+                -fx-border-color: transparent;
+                -fx-border-width: 1;
+                -fx-padding: 5 11 5 11;
                 -fx-cursor: hand;
             }
             .wb-seg-btn:hover {
                 -fx-text-fill: #e2e8f0;
+                -fx-background-color: rgba(255,255,255,0.03);
             }
             .wb-seg-btn-active {
-                -fx-background-color: #1e263a;
+                -fx-background-color: rgba(99,102,241,0.24);
                 -fx-text-fill: #f8fafc;
                 -fx-font-weight: bold;
-                -fx-border-color: #313d5a;
+                -fx-border-color: rgba(129,140,248,0.42);
                 -fx-border-radius: 7;
-                -fx-effect: dropshadow(gaussian, rgba(0,0,0,0.30), 6, 0, 0, 1);
             }
             .wb-seg-btn-danger {
                 -fx-text-fill: #f87171;
@@ -306,16 +308,16 @@ public final class WorkbenchStyles {
 
             /* ---- 彻底重绘原生 ComboBox / CheckBox / ScrollBar / SplitPane ---- */
             .combo-box-base {
-                -fx-background-color: #151b29;
-                -fx-border-color: #263047;
-                -fx-border-radius: 9;
-                -fx-background-radius: 9;
-                -fx-padding: 2 6 2 6;
+                -fx-background-color: #11131b;
+                -fx-border-color: #1e2330;
+                -fx-border-radius: 10;
+                -fx-background-radius: 10;
+                -fx-padding: 3 8 3 8;
                 -fx-cursor: hand;
             }
             .combo-box-base:hover {
-                -fx-background-color: #1a2234;
-                -fx-border-color: #3b496b;
+                -fx-background-color: #161925;
+                -fx-border-color: #2f384e;
             }
             .combo-box-base:focused {
                 -fx-border-color: #6366f1;
@@ -563,14 +565,26 @@ public final class WorkbenchStyles {
                 -fx-padding: 2 8 2 8;
             }
             .wb-pill-live {
-                -fx-background-color: rgba(16,185,129,0.15);
-                -fx-border-color: rgba(16,185,129,0.32);
+                -fx-background-color: rgba(16,185,129,0.14);
+                -fx-border-color: rgba(16,185,129,0.34);
                 -fx-border-radius: 99;
                 -fx-background-radius: 99;
-                -fx-text-fill: #6ee7b7;
+                -fx-text-fill: #34d399;
+                -fx-font-family: "SF Mono", "Menlo", "Consolas", monospace;
                 -fx-font-size: 11px;
                 -fx-font-weight: bold;
-                -fx-padding: 3 10 3 10;
+                -fx-padding: 5 12 5 12;
+            }
+            .wb-pill-live-idle {
+                -fx-background-color: rgba(148,163,184,0.10);
+                -fx-border-color: #232a3a;
+                -fx-border-radius: 99;
+                -fx-background-radius: 99;
+                -fx-text-fill: #8a94a6;
+                -fx-font-family: "SF Mono", "Menlo", "Consolas", monospace;
+                -fx-font-size: 11px;
+                -fx-font-weight: bold;
+                -fx-padding: 5 12 5 12;
             }
             .wb-pill-mdns {
                 -fx-background-color: rgba(245,158,11,0.18);
@@ -689,21 +703,100 @@ public final class WorkbenchStyles {
             .wb-kpi-caption {
                 -fx-font-size: 11.5px;
                 -fx-font-weight: bold;
-                -fx-text-fill: #8896ab;
+                -fx-text-fill: #8a94a6;
             }
             .wb-kpi-detail {
                 -fx-font-size: 11.5px;
-                -fx-text-fill: #64748b;
+                -fx-text-fill: #6b768b;
+            }
+            /* ---- Orion 遥测 KPI 与无边框核心矩阵（暗黑） ---- */
+            .wb-orion-kpi-col {
+                -fx-padding: 2 14 2 4;
+            }
+            .wb-orion-kpi-col-div {
+                -fx-border-color: transparent transparent transparent #1c212e;
+                -fx-border-width: 0 0 0 1;
+                -fx-padding: 2 14 2 20;
+            }
+            .wb-orion-kpi-label {
+                -fx-font-size: 12px;
+                -fx-font-weight: 600;
+                -fx-text-fill: #8a94a6;
+            }
+            .wb-orion-kpi-value {
+                -fx-font-size: 27px;
+                -fx-font-weight: 800;
+                -fx-text-fill: #f8fafc;
+            }
+            .wb-orion-kpi-sub {
+                -fx-font-size: 11.5px;
+                -fx-text-fill: #6b768b;
+            }
+            .wb-orion-delta-good {
+                -fx-background-color: rgba(16,185,129,0.14);
+                -fx-border-color: rgba(16,185,129,0.28);
+                -fx-border-radius: 6;
+                -fx-background-radius: 6;
+                -fx-text-fill: #34d399;
+                -fx-font-size: 10.5px;
+                -fx-font-weight: bold;
+                -fx-padding: 2 8 2 8;
+            }
+            .wb-orion-delta-warn {
+                -fx-background-color: rgba(245,158,11,0.14);
+                -fx-border-color: rgba(251,191,36,0.28);
+                -fx-border-radius: 6;
+                -fx-background-radius: 6;
+                -fx-text-fill: #fbbf24;
+                -fx-font-size: 10.5px;
+                -fx-font-weight: bold;
+                -fx-padding: 2 8 2 8;
+            }
+            .wb-orion-delta-hot {
+                -fx-background-color: rgba(239,68,68,0.16);
+                -fx-border-color: rgba(248,113,113,0.32);
+                -fx-border-radius: 6;
+                -fx-background-radius: 6;
+                -fx-text-fill: #f87171;
+                -fx-font-size: 10.5px;
+                -fx-font-weight: bold;
+                -fx-padding: 2 8 2 8;
+            }
+            .wb-orion-delta-neutral {
+                -fx-background-color: rgba(148,163,184,0.10);
+                -fx-border-color: #232a3a;
+                -fx-border-radius: 6;
+                -fx-background-radius: 6;
+                -fx-text-fill: #8a94a6;
+                -fx-font-size: 10.5px;
+                -fx-font-weight: 600;
+                -fx-padding: 2 8 2 8;
+            }
+            .wb-orion-core-name {
+                -fx-font-family: "SF Mono", "Menlo", "Consolas", monospace;
+                -fx-font-size: 11px;
+                -fx-font-weight: 600;
+                -fx-text-fill: #8a94a6;
+            }
+            .wb-orion-core-pct {
+                -fx-font-family: "SF Mono", "Menlo", "Consolas", monospace;
+                -fx-font-size: 12px;
+                -fx-font-weight: bold;
+                -fx-text-fill: #f8fafc;
+            }
+            .wb-orion-core-track {
+                -fx-background-color: #1b2030;
+                -fx-background-radius: 99;
             }
             .wb-core-card {
-                -fx-background-color: #171d2c;
-                -fx-border-color: #232c42;
+                -fx-background-color: #151926;
+                -fx-border-color: #1f2536;
                 -fx-border-radius: 11;
                 -fx-background-radius: 11;
                 -fx-padding: 9 11 9 11;
             }
             .wb-core-track {
-                -fx-background-color: #0c1018;
+                -fx-background-color: #1b2030;
                 -fx-background-radius: 4;
             }
             .wb-danger-banner {
@@ -887,6 +980,107 @@ public final class WorkbenchStyles {
             }
             .wb-scroll > .viewport {
                 -fx-background-color: transparent;
+            }
+            /* ---- Orion 批量文件传输中心表格、悬浮操作条与队列卡片（暗黑） ---- */
+            .wb-file-rail {
+                -fx-background-color: #0d0f16;
+                -fx-border-color: #1b2030;
+                -fx-border-radius: 14;
+                -fx-background-radius: 14;
+                -fx-border-width: 1;
+                -fx-padding: 12 10 12 10;
+            }
+            .wb-bookmark-btn {
+                -fx-background-color: transparent;
+                -fx-text-fill: #8a94a6;
+                -fx-font-size: 12px;
+                -fx-font-weight: 600;
+                -fx-alignment: CENTER_LEFT;
+                -fx-background-radius: 9;
+                -fx-border-radius: 9;
+                -fx-border-color: transparent;
+                -fx-padding: 7 10 7 10;
+                -fx-cursor: hand;
+            }
+            .wb-bookmark-btn:hover {
+                -fx-background-color: rgba(255,255,255,0.04);
+                -fx-text-fill: #e2e8f0;
+            }
+            .wb-bookmark-btn-active {
+                -fx-background-color: rgba(99,102,241,0.18);
+                -fx-border-color: rgba(129,140,248,0.28);
+                -fx-text-fill: #f8fafc;
+                -fx-font-weight: bold;
+            }
+            .wb-orion-table {
+                -fx-background-color: #11131b;
+                -fx-control-inner-background: #11131b;
+                -fx-table-cell-border-color: transparent;
+                -fx-border-color: #1e2330;
+                -fx-border-radius: 14;
+                -fx-background-radius: 14;
+                -fx-padding: 2;
+            }
+            .wb-orion-table .column-header-background {
+                -fx-background-color: #131620;
+                -fx-background-radius: 12 12 0 0;
+            }
+            .wb-orion-table .column-header, .wb-orion-table .filler {
+                -fx-background-color: transparent;
+                -fx-border-color: transparent transparent #1e2330 transparent;
+                -fx-border-width: 0 0 1 0;
+                -fx-size: 36px;
+            }
+            .wb-orion-table .column-header .label {
+                -fx-text-fill: #7b869c;
+                -fx-font-size: 11.5px;
+                -fx-font-weight: bold;
+            }
+            .wb-orion-table .table-row-cell {
+                -fx-cell-size: 38px;
+                -fx-background-color: #11131b;
+                -fx-border-color: transparent transparent #181c28 transparent;
+                -fx-border-width: 0 0 1 0;
+            }
+            .wb-orion-table .table-row-cell:hover {
+                -fx-background-color: #171b27;
+            }
+            .wb-orion-table .table-row-cell:filled:selected {
+                -fx-background-color: rgba(99,102,241,0.18);
+            }
+            .wb-orion-table .table-cell {
+                -fx-text-fill: #e2e8f0;
+                -fx-font-size: 12.5px;
+                -fx-alignment: CENTER_LEFT;
+            }
+            .wb-float-action-bar {
+                -fx-background-color: rgba(17,20,30,0.96);
+                -fx-border-color: rgba(129,140,248,0.36);
+                -fx-border-width: 1;
+                -fx-border-radius: 14;
+                -fx-background-radius: 14;
+                -fx-padding: 8 14 8 16;
+                -fx-effect: dropshadow(gaussian, rgba(0,0,0,0.62), 24, 0, 0, 6);
+            }
+            .wb-xfer-card {
+                -fx-background-color: #11131b;
+                -fx-border-color: #1e2330;
+                -fx-border-radius: 12;
+                -fx-background-radius: 12;
+                -fx-padding: 10 12 10 12;
+            }
+            .wb-orion-device-card {
+                -fx-background-color: #11131b;
+                -fx-border-color: #1e2330;
+                -fx-border-radius: 16;
+                -fx-background-radius: 16;
+                -fx-border-width: 1;
+                -fx-padding: 16 18 16 18;
+                -fx-effect: dropshadow(gaussian, rgba(0,0,0,0.30), 14, 0, 0, 3);
+            }
+            .wb-orion-device-card:hover {
+                -fx-border-color: rgba(99,102,241,0.55);
+                -fx-background-color: #141723;
             }
             """;
 
@@ -1269,8 +1463,17 @@ public final class WorkbenchStyles {
             }
             .wb-pill-live {
                 -fx-background-color: #ecfdf5; -fx-border-color: #a7f3d0; -fx-border-radius: 99;
-                -fx-background-radius: 99; -fx-text-fill: #047857; -fx-font-size: 11px;
-                -fx-font-weight: bold; -fx-padding: 3 10 3 10;
+                -fx-background-radius: 99; -fx-text-fill: #047857;
+                -fx-font-family: "SF Mono", "Menlo", "Consolas", monospace;
+                -fx-font-size: 11px;
+                -fx-font-weight: bold; -fx-padding: 5 12 5 12;
+            }
+            .wb-pill-live-idle {
+                -fx-background-color: #f1f5f9; -fx-border-color: #dce2ee; -fx-border-radius: 99;
+                -fx-background-radius: 99; -fx-text-fill: #64748b;
+                -fx-font-family: "SF Mono", "Menlo", "Consolas", monospace;
+                -fx-font-size: 11px;
+                -fx-font-weight: bold; -fx-padding: 5 12 5 12;
             }
             .wb-pill-mdns {
                 -fx-background-color: #fef3c7; -fx-text-fill: #b45309; -fx-font-size: 10.5px;
@@ -1326,6 +1529,44 @@ public final class WorkbenchStyles {
             .wb-photo-thumb-well { -fx-background-color: #f1f5f9; -fx-background-radius: 10; }
             .wb-kpi-caption { -fx-font-size: 11.5px; -fx-font-weight: bold; -fx-text-fill: #64748b; }
             .wb-kpi-detail { -fx-font-size: 11.5px; -fx-text-fill: #475569; }
+            .wb-orion-kpi-col { -fx-padding: 2 14 2 4; }
+            .wb-orion-kpi-col-div {
+                -fx-border-color: transparent transparent transparent #e5e9f2;
+                -fx-border-width: 0 0 0 1;
+                -fx-padding: 2 14 2 20;
+            }
+            .wb-orion-kpi-label { -fx-font-size: 12px; -fx-font-weight: 600; -fx-text-fill: #64748b; }
+            .wb-orion-kpi-value { -fx-font-size: 27px; -fx-font-weight: 800; -fx-text-fill: #0f172a; }
+            .wb-orion-kpi-sub { -fx-font-size: 11.5px; -fx-text-fill: #64748b; }
+            .wb-orion-delta-good {
+                -fx-background-color: #ecfdf5; -fx-border-color: #a7f3d0; -fx-border-radius: 6;
+                -fx-background-radius: 6; -fx-text-fill: #047857; -fx-font-size: 10.5px;
+                -fx-font-weight: bold; -fx-padding: 2 8 2 8;
+            }
+            .wb-orion-delta-warn {
+                -fx-background-color: #fffbeb; -fx-border-color: #fde68a; -fx-border-radius: 6;
+                -fx-background-radius: 6; -fx-text-fill: #b45309; -fx-font-size: 10.5px;
+                -fx-font-weight: bold; -fx-padding: 2 8 2 8;
+            }
+            .wb-orion-delta-hot {
+                -fx-background-color: #fef2f2; -fx-border-color: #fecaca; -fx-border-radius: 6;
+                -fx-background-radius: 6; -fx-text-fill: #dc2626; -fx-font-size: 10.5px;
+                -fx-font-weight: bold; -fx-padding: 2 8 2 8;
+            }
+            .wb-orion-delta-neutral {
+                -fx-background-color: #f1f5f9; -fx-border-color: #e2e8f0; -fx-border-radius: 6;
+                -fx-background-radius: 6; -fx-text-fill: #64748b; -fx-font-size: 10.5px;
+                -fx-font-weight: 600; -fx-padding: 2 8 2 8;
+            }
+            .wb-orion-core-name {
+                -fx-font-family: "SF Mono", "Menlo", "Consolas", monospace;
+                -fx-font-size: 11px; -fx-font-weight: 600; -fx-text-fill: #64748b;
+            }
+            .wb-orion-core-pct {
+                -fx-font-family: "SF Mono", "Menlo", "Consolas", monospace;
+                -fx-font-size: 12px; -fx-font-weight: bold; -fx-text-fill: #0f172a;
+            }
+            .wb-orion-core-track { -fx-background-color: #e5e9f2; -fx-background-radius: 99; }
             .wb-core-card {
                 -fx-background-color: #f8fafc; -fx-border-color: #e2e8f0; -fx-border-radius: 11;
                 -fx-background-radius: 11; -fx-padding: 9 11 9 11;
@@ -1417,5 +1658,106 @@ public final class WorkbenchStyles {
             .tab-pane .tab:selected { -fx-background-color: #ffffff; }
             .tab-pane .tab .tab-label { -fx-text-fill: #475569; -fx-font-size: 12px; -fx-font-weight: 600; }
             .tab-pane .tab:selected .tab-label { -fx-text-fill: #4f46e5; -fx-font-weight: bold; }
+            /* ---- Orion 批量文件传输中心（极光浅色） ---- */
+            .wb-file-rail {
+                -fx-background-color: #ffffff;
+                -fx-border-color: #e5e9f2;
+                -fx-border-radius: 14;
+                -fx-background-radius: 14;
+                -fx-border-width: 1;
+                -fx-padding: 12 10 12 10;
+            }
+            .wb-bookmark-btn {
+                -fx-background-color: transparent;
+                -fx-text-fill: #475569;
+                -fx-font-size: 12px;
+                -fx-font-weight: 600;
+                -fx-alignment: CENTER_LEFT;
+                -fx-background-radius: 9;
+                -fx-border-radius: 9;
+                -fx-border-color: transparent;
+                -fx-padding: 7 10 7 10;
+                -fx-cursor: hand;
+            }
+            .wb-bookmark-btn:hover {
+                -fx-background-color: #f1f5f9;
+                -fx-text-fill: #0f172a;
+            }
+            .wb-bookmark-btn-active {
+                -fx-background-color: #eef2ff;
+                -fx-border-color: #c7d2fe;
+                -fx-text-fill: #4338ca;
+                -fx-font-weight: bold;
+            }
+            .wb-orion-table {
+                -fx-background-color: #ffffff;
+                -fx-control-inner-background: #ffffff;
+                -fx-table-cell-border-color: transparent;
+                -fx-border-color: #e5e9f2;
+                -fx-border-radius: 14;
+                -fx-background-radius: 14;
+                -fx-padding: 2;
+            }
+            .wb-orion-table .column-header-background {
+                -fx-background-color: #f8fafc;
+                -fx-background-radius: 12 12 0 0;
+            }
+            .wb-orion-table .column-header, .wb-orion-table .filler {
+                -fx-background-color: transparent;
+                -fx-border-color: transparent transparent #e5e9f2 transparent;
+                -fx-border-width: 0 0 1 0;
+                -fx-size: 36px;
+            }
+            .wb-orion-table .column-header .label {
+                -fx-text-fill: #64748b;
+                -fx-font-size: 11.5px;
+                -fx-font-weight: bold;
+            }
+            .wb-orion-table .table-row-cell {
+                -fx-cell-size: 38px;
+                -fx-background-color: #ffffff;
+                -fx-border-color: transparent transparent #f1f5f9 transparent;
+                -fx-border-width: 0 0 1 0;
+            }
+            .wb-orion-table .table-row-cell:hover {
+                -fx-background-color: #f8fafc;
+            }
+            .wb-orion-table .table-row-cell:filled:selected {
+                -fx-background-color: #eef2ff;
+            }
+            .wb-orion-table .table-cell {
+                -fx-text-fill: #0f172a;
+                -fx-font-size: 12.5px;
+                -fx-alignment: CENTER_LEFT;
+            }
+            .wb-float-action-bar {
+                -fx-background-color: rgba(255,255,255,0.97);
+                -fx-border-color: #c7d2fe;
+                -fx-border-width: 1;
+                -fx-border-radius: 14;
+                -fx-background-radius: 14;
+                -fx-padding: 8 14 8 16;
+                -fx-effect: dropshadow(gaussian, rgba(15,23,42,0.16), 20, 0, 0, 6);
+            }
+            .wb-xfer-card {
+                -fx-background-color: #ffffff;
+                -fx-border-color: #e5e9f2;
+                -fx-border-radius: 12;
+                -fx-background-radius: 12;
+                -fx-padding: 10 12 10 12;
+            }
+            .wb-orion-device-card {
+                -fx-background-color: #ffffff;
+                -fx-border-color: #e5e9f2;
+                -fx-border-radius: 16;
+                -fx-background-radius: 16;
+                -fx-border-width: 1;
+                -fx-padding: 16 18 16 18;
+                -fx-effect: dropshadow(gaussian, rgba(15,23,42,0.04), 12, 0, 0, 3);
+            }
+            .wb-orion-device-card:hover {
+                -fx-border-color: #818cf8;
+                -fx-background-color: #fcfdff;
+            }
             """;
 }

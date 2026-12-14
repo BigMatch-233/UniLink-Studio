@@ -4,6 +4,8 @@ import com.hnscrcpy.device.DeviceInfo;
 import com.hnscrcpy.monitor.HardwareMonitorService;
 import com.hnscrcpy.monitor.HardwareSnapshot;
 import javafx.application.Platform;
+import javafx.beans.property.DoubleProperty;
+import javafx.beans.property.SimpleDoubleProperty;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.control.Button;
@@ -12,7 +14,6 @@ import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.TextField;
 import javafx.scene.layout.ColumnConstraints;
-import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.GridPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
@@ -28,7 +29,7 @@ import java.util.Map;
 import java.util.function.Consumer;
 
 /**
- * Sensei / iStat Menus 7 级硬件与实时性能遥测中心（支持 1/2/5/10Hz 预设与 0.5–20Hz 自定义流式刷新率）。
+ * Orion 风格硬件与实时性能遥测中心（支持 1/3/5Hz 快捷分段与 0.5–20Hz 自定义刷新率）。
  */
 public final class MonitorPane extends VBox {
 
@@ -37,107 +38,103 @@ public final class MonitorPane extends VBox {
         AutoCloseable start(DeviceInfo device, double refreshHz, Consumer<HardwareSnapshot> onSnapshot);
     }
 
-    private static final String PRESET_1HZ = "1 Hz · 省电";
-    private static final String PRESET_2HZ = "2 Hz · 均衡";
-    private static final String PRESET_5HZ = "5 Hz · 流畅";
-    private static final String PRESET_10HZ = "10 Hz · 极速";
-    private static final String PRESET_CUSTOM = "自定义 Hz…";
-    private static final double CORE_BAR_WIDTH = 148.0;
+    private static final int CORE_COLUMNS = 4;
 
     private final StreamStarter streamStarter;
+    private final Label pageSubtitle = new Label("Real-time Telemetry");
     private final ComboBox<DeviceInfo> deviceCombo = new ComboBox<>();
-    private final ComboBox<String> rateCombo = new ComboBox<>();
-    private final TextField customHzField = new TextField("8");
+    private final Button hz1Btn = new Button("1Hz");
+    private final Button hz3Btn = new Button("3Hz");
+    private final Button hz5Btn = new Button("5Hz");
+    private final Button hzCustomBtn = new Button("自定义");
+    private final TextField customHzField = new TextField("10");
     private final HBox customHzBox = new HBox(5);
     private final Button toggleBtn = new Button("暂停");
     private final Label livePill = new Label("等待设备");
-    private final Label socBadge = new Label();
 
-    // 4 个 Bento 遥测英雄卡
+    // 4 列 Orion 遥测英雄 KPI（位于同一 Bento 卡片顶部）
     private final Label cpuVal = new Label("—");
-    private final Label cpuSub = new Label("等待采样");
-    private final Region cpuMiniBar = new Region();
+    private final Label cpuBadge = new Label("待采样");
+    private final Label cpuSub = new Label("等待连接");
+
     private final Label gpuVal = new Label("—");
     private final Label gpuSub = new Label("等待采样");
-    private final Region gpuMiniBar = new Region();
-    private final Label battVal = new Label("—");
-    private final Label battSub = new Label("等待采样");
-    private final Region battMiniBar = new Region();
-    private final Label memVal = new Label("—");
-    private final Label memSub = new Label("等待采样");
-    private final Region memMiniBar = new Region();
 
-    // 双高对比实时曲线图
-    private final RealtimeChartCanvas loadChart = new RealtimeChartCanvas(
-            "CPU / GPU 实时负载 (%)", 0, 100, false,
-            new RealtimeChartCanvas.SeriesSpec("CPU", Color.web("#818cf8"), "%"),
-            new RealtimeChartCanvas.SeriesSpec("GPU", Color.web("#34d399"), "%"));
+    private final Label tempVal = new Label("—");
+    private final Label tempSub = new Label("等待采样");
 
-    private final RealtimeChartCanvas tempFpsChart = new RealtimeChartCanvas(
-            "SoC 热区温度 (°C) & 屏幕帧率", 0, 100, true,
-            new RealtimeChartCanvas.SeriesSpec("CPU温", Color.web("#fb923c"), "°C"),
-            new RealtimeChartCanvas.SeriesSpec("电池温", Color.web("#c084fc"), "°C"),
-            new RealtimeChartCanvas.SeriesSpec("FPS", Color.web("#38bdf8"), ""));
+    private final Label powerCaption = new Label("快充功率");
+    private final Label powerVal = new Label("—");
+    private final Label powerBadge = new Label("等待采样");
 
-    private final FlowPane coreGrid = new FlowPane(10, 10);
-    private final Label coreSectionHint = new Label("连接设备后实时呈现每一颗物理核心的频率与负载");
-    private final Map<Integer, CoreChip> coreChips = new LinkedHashMap<>();
+    // 单一全宽 Orion 流光分层曲线图（嵌入 Hero 卡片下半部）
+    private final RealtimeChartCanvas heroChart = new RealtimeChartCanvas(
+            "", true,
+            new RealtimeChartCanvas.SeriesSpec(
+                    "GPU Active", Color.web("#38bdf8"), Color.web("#6366f1"), "%", 0, 100, false),
+            new RealtimeChartCanvas.SeriesSpec(
+                    "CPU Load", Color.web("#818cf8"), Color.web("#6366f1"), "%", 0, 100, true),
+            new RealtimeChartCanvas.SeriesSpec(
+                    "Core Temp", Color.web("#f97316"), Color.web("#ef4444"), "°C", 15, 75, true));
+
+    // 底部无边框 4×2 物理核心矩阵
+    private final Label coreTitle = new Label("CPU 全物理核心矩阵");
+    private final Label coreSectionHint = new Label("连接设备后实时呈现每核频率与独立负载");
+    private final GridPane coreGrid = equalColumnsGrid(CORE_COLUMNS, 26, 16);
+    private final Map<Integer, CoreCell> coreCells = new LinkedHashMap<>();
 
     private volatile AutoCloseable activeStream;
     private volatile String streamingSerial;
     private volatile double streamingHz = -1;
     private volatile double selectedHz = 5.0;
+    private volatile boolean customMode;
     private volatile boolean pageVisible;
     private volatile boolean paused;
 
-    private record CoreChip(VBox root, Label pctLabel, Region fillBar, Label freqLabel) {
+    private record CoreCell(VBox root, Label pctLabel, Region fillBar, DoubleProperty progress, Label freqLabel) {
         void update(HardwareSnapshot.CoreStat c) {
             String fillCss;
-            String textHex;
+            String pctColorStyle;
             if (c.usagePercent() >= 80) {
                 fillCss = "linear-gradient(to right, #f97316, #ef4444)";
-                textHex = "#f87171";
-            } else if (c.usagePercent() >= 45) {
-                fillCss = "linear-gradient(to right, #eab308, #f59e0b)";
-                textHex = "#fbbf24";
+                pctColorStyle = "-fx-text-fill: #f87171;";
+            } else if (c.usagePercent() >= 55) {
+                fillCss = "linear-gradient(to right, #f59e0b, #fb923c)";
+                pctColorStyle = "-fx-text-fill: #fbbf24;";
             } else {
-                fillCss = "linear-gradient(to right, #6366f1, #8b5cf6)";
-                textHex = "#818cf8";
+                fillCss = "linear-gradient(to right, #6366f1, #38bdf8)";
+                pctColorStyle = "";
             }
             double frac = Math.max(0.0, Math.min(1.0, c.usagePercent() / 100.0));
-            double fillW = frac <= 0.005 ? 0.0 : Math.max(4.0, CORE_BAR_WIDTH * frac);
+            progress.set(frac <= 0.005 ? 0.0 : Math.max(0.03, frac));
             pctLabel.setText(String.format("%.0f%%", c.usagePercent()));
-            pctLabel.setStyle("-fx-font-family: 'SF Mono', 'Menlo', monospace; -fx-font-size: 12px; "
-                    + "-fx-font-weight: bold; -fx-text-fill: " + textHex + ";");
-            fillBar.setPrefWidth(fillW);
-            fillBar.setMaxWidth(fillW);
-            fillBar.setStyle("-fx-background-color: " + fillCss + "; -fx-background-radius: 4;");
+            pctLabel.setStyle(pctColorStyle);
+            fillBar.setStyle("-fx-background-color: " + fillCss + "; -fx-background-radius: 99;");
             freqLabel.setText(c.freqText());
         }
     }
 
     public MonitorPane(StreamStarter streamStarter) {
         this.streamStarter = streamStarter;
-        setSpacing(14);
+        setSpacing(16);
         setPadding(new Insets(22, 26, 18, 26));
 
+        // 1. 极简 Orion 顶部 Header（左标题 + 右设备选择/分段刷新率/暂停/LIVE 胶囊）
         Label title = new Label("性能监控");
         title.getStyleClass().add("wb-page-title");
-        Label sub = new Label("零开销内核直读遥测 · 每核频率与负载矩阵 · GPU 显存与热区曲线 · 多档刷新率调节");
-        sub.getStyleClass().add("wb-page-sub");
-
-        socBadge.getStyleClass().add("wb-mono-sub");
-        Region headSp = new Region();
-        HBox.setHgrow(headSp, Priority.ALWAYS);
-        HBox titleRow = new HBox(12, new VBox(3, title, sub), headSp, socBadge);
-        titleRow.setAlignment(Pos.CENTER_LEFT);
+        pageSubtitle.getStyleClass().add("wb-page-sub");
+        pageSubtitle.setMinWidth(0);
+        VBox titleBox = new VBox(2, title, pageSubtitle);
+        titleBox.setMinWidth(0);
 
         deviceCombo.setPromptText("选择监控设备");
-        deviceCombo.setPrefWidth(220);
+        deviceCombo.setMinWidth(130);
+        deviceCombo.setPrefWidth(196);
+        deviceCombo.setMaxWidth(220);
         deviceCombo.setConverter(new StringConverter<>() {
             @Override
             public String toString(DeviceInfo d) {
-                return d == null ? "" : "[" + d.platform().label() + "] " + d.displayName();
+                return d == null ? "" : d.displayName() + " · " + d.platform().label();
             }
 
             @Override
@@ -147,13 +144,17 @@ public final class MonitorPane extends VBox {
         });
         deviceCombo.setOnAction(e -> onDeviceSwitched());
 
-        rateCombo.getItems().setAll(PRESET_1HZ, PRESET_2HZ, PRESET_5HZ, PRESET_10HZ, PRESET_CUSTOM);
-        rateCombo.setValue(PRESET_5HZ);
-        rateCombo.setPrefWidth(128);
-        rateCombo.setOnAction(e -> onRatePresetChanged());
+        styleSegBtn(hz1Btn, () -> selectPresetHz(1.0, false));
+        styleSegBtn(hz3Btn, () -> selectPresetHz(3.0, false));
+        styleSegBtn(hz5Btn, () -> selectPresetHz(5.0, false));
+        styleSegBtn(hzCustomBtn, () -> selectPresetHz(selectedHz, true));
+        HBox rateSeg = new HBox(2, hz1Btn, hz3Btn, hz5Btn, hzCustomBtn);
+        rateSeg.getStyleClass().add("wb-seg-bar");
+        rateSeg.setAlignment(Pos.CENTER_LEFT);
+        refreshRateButtons();
 
         customHzField.setPromptText("0.5-20");
-        customHzField.setPrefWidth(58);
+        customHzField.setPrefWidth(54);
         customHzField.getStyleClass().add("wb-input");
         customHzField.setOnAction(e -> applyCustomHz());
         Label hzUnit = new Label("Hz");
@@ -167,54 +168,70 @@ public final class MonitorPane extends VBox {
         customHzBox.setVisible(false);
         customHzBox.setManaged(false);
 
+        toggleBtn.setText("");
         toggleBtn.getStyleClass().add("wb-btn-secondary");
-        toggleBtn.setGraphic(UiIcons.stroke(UiIcons.PAUSE, 12, "#94a3b8"));
-        toggleBtn.setMinWidth(Region.USE_PREF_SIZE);
+        toggleBtn.setGraphic(UiIcons.stroke(UiIcons.PAUSE, 13, "#8a94a6"));
+        toggleBtn.setTooltip(new javafx.scene.control.Tooltip("暂停 / 继续实时采样"));
+        toggleBtn.setMinSize(34, 30);
+        toggleBtn.setPrefSize(34, 30);
         toggleBtn.setOnAction(e -> {
             paused = !paused;
-            toggleBtn.setText(paused ? "继续" : "暂停");
-            toggleBtn.setGraphic(UiIcons.stroke(paused ? UiIcons.PLAY : UiIcons.PAUSE, 12, "#94a3b8"));
+            toggleBtn.setGraphic(UiIcons.stroke(paused ? UiIcons.PLAY : UiIcons.PAUSE, 13,
+                    paused ? "#34d399" : "#8a94a6"));
             updateStreamState();
         });
 
-        livePill.getStyleClass().add("wb-pill-live");
+        livePill.getStyleClass().add("wb-pill-live-idle");
         livePill.setMinWidth(Region.USE_PREF_SIZE);
 
-        Region sp = new Region();
-        HBox.setHgrow(sp, Priority.ALWAYS);
-        HBox bar = new HBox(8, deviceCombo, rateCombo, customHzBox, toggleBtn, sp, livePill);
-        bar.setAlignment(Pos.CENTER_LEFT);
-        bar.getStyleClass().add("wb-card-compact");
+        Region headSp = new Region();
+        HBox.setHgrow(headSp, Priority.ALWAYS);
+        HBox controls = new HBox(8, deviceCombo, rateSeg, customHzBox, toggleBtn, livePill);
+        controls.setAlignment(Pos.CENTER_RIGHT);
 
-        GridPane kpiRow = equalColumnsGrid(4, 12);
-        kpiRow.add(kpiCard("CPU 总负载", cpuVal, cpuSub, cpuMiniBar,
-                UiIcons.CPU, "#818cf8", "rgba(99,102,241,0.16)"), 0, 0);
-        kpiRow.add(kpiCard("GPU 引擎 / 显存", gpuVal, gpuSub, gpuMiniBar,
-                UiIcons.GPU, "#34d399", "rgba(16,185,129,0.16)"), 1, 0);
-        kpiRow.add(kpiCard("电池与充放功率", battVal, battSub, battMiniBar,
-                UiIcons.ZAP, "#fbbf24", "rgba(245,158,11,0.16)"), 2, 0);
-        kpiRow.add(kpiCard("运行内存与帧率", memVal, memSub, memMiniBar,
-                UiIcons.GAUGE, "#c084fc", "rgba(192,132,252,0.16)"), 3, 0);
+        HBox headerRow = new HBox(12, titleBox, headSp, controls);
+        headerRow.setAlignment(Pos.CENTER_LEFT);
 
-        GridPane chartRow = equalColumnsGrid(2, 12);
-        chartRow.add(loadChart, 0, 0);
-        chartRow.add(tempFpsChart, 1, 0);
+        // 2. Orion Hero Bento 卡片（4 列大号 KPI + 全宽流光曲线图）
+        GridPane kpiStrip = equalColumnsGrid(4, 0, 0);
 
-        Label coreTitle = new Label("CPU 物理核心实时矩阵");
+        cpuVal.getStyleClass().add("wb-orion-kpi-value");
+        cpuBadge.getStyleClass().add("wb-orion-delta-neutral");
+        cpuSub.getStyleClass().add("wb-orion-kpi-sub");
+        HBox cpuMeta = new HBox(8, cpuBadge, cpuSub);
+        cpuMeta.setAlignment(Pos.CENTER_LEFT);
+        kpiStrip.add(buildKpiColumn(new Label("CPU 总负载"), cpuVal, cpuMeta, false), 0, 0);
+
+        gpuVal.getStyleClass().add("wb-orion-kpi-value");
+        gpuSub.getStyleClass().add("wb-orion-kpi-sub");
+        kpiStrip.add(buildKpiColumn(new Label("GPU 占用"), gpuVal, gpuSub, true), 1, 0);
+
+        tempVal.getStyleClass().add("wb-orion-kpi-value");
+        tempSub.getStyleClass().add("wb-orion-kpi-sub");
+        kpiStrip.add(buildKpiColumn(new Label("核心温度"), tempVal, tempSub, true), 2, 0);
+
+        powerVal.getStyleClass().add("wb-orion-kpi-value");
+        powerBadge.getStyleClass().add("wb-orion-delta-neutral");
+        kpiStrip.add(buildKpiColumn(powerCaption, powerVal, powerBadge, true), 3, 0);
+
+        VBox heroCard = new VBox(14, kpiStrip, heroChart);
+        heroCard.getStyleClass().add("wb-card");
+        heroCard.setMinWidth(0);
+
+        // 3. 底部无边框 4×2 CPU 全物理核心矩阵卡片
         coreTitle.getStyleClass().add("wb-card-title");
         coreSectionHint.getStyleClass().add("wb-hint");
-        HBox coreHeader = new HBox(10,
-                UiIcons.badge(UiIcons.CPU, 24, 13, "#818cf8", "rgba(99,102,241,0.16)", 7),
-                coreTitle, coreSectionHint);
+        Region coreSp = new Region();
+        HBox.setHgrow(coreSp, Priority.ALWAYS);
+        HBox coreHeader = new HBox(10, coreTitle, coreSp, coreSectionHint);
         coreHeader.setAlignment(Pos.CENTER_LEFT);
 
-        coreGrid.setPrefWrapLength(700);
-        VBox coreCard = new VBox(12, coreHeader, coreGrid);
+        VBox coreCard = new VBox(18, coreHeader, coreGrid);
         coreCard.getStyleClass().add("wb-card");
         coreCard.setMinWidth(0);
 
-        VBox scrollContent = new VBox(13, kpiRow, chartRow, coreCard);
-        scrollContent.setPadding(new Insets(0, 2, 14, 0));
+        VBox scrollContent = new VBox(16, heroCard, coreCard);
+        scrollContent.setPadding(new Insets(0, 2, 16, 0));
         scrollContent.setMinWidth(0);
         ScrollPane scroll = new ScrollPane(scrollContent);
         scroll.setFitToWidth(true);
@@ -222,12 +239,57 @@ public final class MonitorPane extends VBox {
         scroll.getStyleClass().add("wb-scroll");
         VBox.setVgrow(scroll, Priority.ALWAYS);
 
-        getChildren().addAll(titleRow, bar, scroll);
+        getChildren().addAll(headerRow, scroll);
     }
 
-    private static GridPane equalColumnsGrid(int cols, double hgap) {
+    private void styleSegBtn(Button btn, Runnable action) {
+        btn.getStyleClass().add("wb-seg-btn");
+        btn.setMinWidth(Region.USE_PREF_SIZE);
+        btn.setOnAction(e -> action.run());
+    }
+
+    private void selectPresetHz(double hz, boolean isCustom) {
+        this.customMode = isCustom;
+        customHzBox.setVisible(isCustom);
+        customHzBox.setManaged(isCustom);
+        if (isCustom) {
+            refreshRateButtons();
+            customHzField.requestFocus();
+            customHzField.selectAll();
+            return;
+        }
+        this.selectedHz = hz;
+        refreshRateButtons();
+        updateStreamState();
+    }
+
+    private void refreshRateButtons() {
+        setSegActive(hz1Btn, !customMode && Math.abs(selectedHz - 1.0) < 0.01);
+        setSegActive(hz3Btn, !customMode && Math.abs(selectedHz - 3.0) < 0.01);
+        setSegActive(hz5Btn, !customMode && Math.abs(selectedHz - 5.0) < 0.01);
+        setSegActive(hzCustomBtn, customMode);
+    }
+
+    private static void setSegActive(Button btn, boolean active) {
+        btn.getStyleClass().remove("wb-seg-btn-active");
+        if (active) {
+            btn.getStyleClass().add("wb-seg-btn-active");
+        }
+    }
+
+    private static VBox buildKpiColumn(Label caption, Label value, javafx.scene.Node footer, boolean withDivider) {
+        caption.getStyleClass().add("wb-orion-kpi-label");
+        VBox col = new VBox(5, caption, value, footer);
+        col.getStyleClass().add(withDivider ? "wb-orion-kpi-col-div" : "wb-orion-kpi-col");
+        col.setMinWidth(0);
+        col.setMaxWidth(Double.MAX_VALUE);
+        return col;
+    }
+
+    private static GridPane equalColumnsGrid(int cols, double hgap, double vgap) {
         GridPane gp = new GridPane();
         gp.setHgap(hgap);
+        gp.setVgap(vgap);
         gp.setMinWidth(0);
         gp.setMaxWidth(Double.MAX_VALUE);
         for (int i = 0; i < cols; i++) {
@@ -240,52 +302,17 @@ public final class MonitorPane extends VBox {
         return gp;
     }
 
-    private VBox kpiCard(String caption, Label big, Label detail, Region miniFill,
-                         String iconSvg, String accentHex, String badgeBg) {
-        Label cap = new Label(caption);
-        cap.getStyleClass().add("wb-kpi-caption");
-        StackPane iconBadge = UiIcons.badge(iconSvg, 28, 14.5, accentHex, badgeBg, 8);
-        Region sp = new Region();
-        HBox.setHgrow(sp, Priority.ALWAYS);
-        HBox top = new HBox(6, cap, sp, iconBadge);
-        top.setAlignment(Pos.CENTER_LEFT);
-
-        big.setStyle("-fx-font-size: 23px; -fx-font-weight: 800; -fx-text-fill: " + accentHex + ";");
-
-        miniFill.setMinHeight(4);
-        miniFill.setPrefHeight(4);
-        miniFill.setMaxHeight(4);
-        miniFill.setPrefWidth(0);
-        miniFill.setMaxWidth(0);
-        miniFill.setStyle("-fx-background-color: " + accentHex + "; -fx-background-radius: 2;");
-        StackPane miniTrack = new StackPane(miniFill);
-        miniTrack.setAlignment(Pos.CENTER_LEFT);
-        miniTrack.setMinSize(0, 4);
-        miniTrack.setPrefSize(0, 4);
-        miniTrack.setMaxSize(Double.MAX_VALUE, 4);
-        miniTrack.getStyleClass().add("wb-core-track");
-
-        detail.getStyleClass().add("wb-kpi-detail");
-        detail.setWrapText(true);
-
-        VBox card = new VBox(7, top, big, miniTrack, detail);
-        card.getStyleClass().add("wb-card");
-        card.setMinWidth(0);
-        card.setPrefWidth(0);
-        card.setMaxWidth(Double.MAX_VALUE);
-        return card;
+    private static void setDeltaTone(Label pill, String toneClass) {
+        pill.getStyleClass().removeAll(
+                "wb-orion-delta-good", "wb-orion-delta-warn",
+                "wb-orion-delta-hot", "wb-orion-delta-neutral");
+        pill.getStyleClass().add(toneClass);
     }
 
-    private static void setMiniProgress(Region miniFill, double fraction) {
-        double trackW = miniFill.getParent() instanceof Region p && p.getWidth() > 10 ? p.getWidth() : 0.0;
-        if (trackW <= 0) {
-            return;
-        }
-        double clamped = Math.max(0.0, Math.min(1.0, fraction));
-        double w = clamped <= 0.005 ? 0.0 : Math.min(trackW, Math.max(4.0, trackW * clamped));
-        miniFill.setMinWidth(0);
-        miniFill.setPrefWidth(w);
-        miniFill.setMaxWidth(w);
+    private void setLiveState(boolean live, String text) {
+        livePill.getStyleClass().removeAll("wb-pill-live", "wb-pill-live-idle");
+        livePill.getStyleClass().add(live ? "wb-pill-live" : "wb-pill-live-idle");
+        livePill.setText(text);
     }
 
     public void setDevices(List<DeviceInfo> list) {
@@ -318,30 +345,12 @@ public final class MonitorPane extends VBox {
         String sn = d == null ? null : d.serial();
         if (sn == null || !sn.equals(streamingSerial)) {
             stopStream();
-            loadChart.clear();
-            tempFpsChart.clear();
+            heroChart.clear();
             coreGrid.getChildren().clear();
-            coreChips.clear();
+            coreCells.clear();
+            coreTitle.setText("CPU 全物理核心矩阵");
+            pageSubtitle.setText("Real-time Telemetry");
         }
-        updateStreamState();
-    }
-
-    private void onRatePresetChanged() {
-        String sel = rateCombo.getValue();
-        boolean isCustom = PRESET_CUSTOM.equals(sel);
-        customHzBox.setVisible(isCustom);
-        customHzBox.setManaged(isCustom);
-        if (isCustom) {
-            customHzField.requestFocus();
-            customHzField.selectAll();
-            return;
-        }
-        selectedHz = switch (sel != null ? sel : PRESET_5HZ) {
-            case PRESET_1HZ -> 1.0;
-            case PRESET_2HZ -> 2.0;
-            case PRESET_10HZ -> 10.0;
-            default -> 5.0;
-        };
         updateStreamState();
     }
 
@@ -352,6 +361,7 @@ public final class MonitorPane extends VBox {
             double clamped = HardwareMonitorService.clampRefreshHz(v);
             selectedHz = clamped;
             customHzField.setText(formatHzNumber(clamped));
+            hzCustomBtn.setText(formatHzNumber(clamped) + "Hz");
             updateStreamState();
         } catch (NumberFormatException ignored) {
             customHzField.setText(formatHzNumber(selectedHz));
@@ -369,9 +379,9 @@ public final class MonitorPane extends VBox {
         if (!pageVisible || paused || d == null) {
             stopStream();
             if (d == null) {
-                livePill.setText("未连接设备");
+                setLiveState(false, "未连接设备");
             } else if (paused) {
-                livePill.setText("已暂停");
+                setLiveState(false, "已暂停");
             }
             return;
         }
@@ -382,7 +392,7 @@ public final class MonitorPane extends VBox {
         stopStream();
         streamingSerial = d.serial();
         streamingHz = selectedHz;
-        livePill.setText("● LIVE · " + formatHzNumber(selectedHz) + "Hz");
+        setLiveState(true, "● LIVE · " + formatHzNumber(selectedHz) + "Hz");
         activeStream = streamStarter.start(d, selectedHz, snap -> Platform.runLater(() -> {
             if (pageVisible && !paused && d.serial().equals(streamingSerial)) {
                 renderSnapshot(snap);
@@ -404,130 +414,159 @@ public final class MonitorPane extends VBox {
     }
 
     private void renderSnapshot(HardwareSnapshot s) {
-        socBadge.setText(s.socInfo());
+        String soc = s.socInfo() == null ? "" : s.socInfo().trim();
+        pageSubtitle.setText(soc.isEmpty() ? "Real-time Telemetry" : "Real-time Telemetry · " + soc);
 
-        // 1. CPU
-        cpuVal.setText(String.format("%.1f%%", s.totalCpuPercent()));
-        setMiniProgress(cpuMiniBar, s.totalCpuPercent() / 100.0);
+        // 1. CPU 总负载
+        double cpu = s.totalCpuPercent();
+        cpuVal.setText(String.format("%.1f%%", cpu));
+        if (cpu >= 80) {
+            cpuBadge.setText("↑ 高负载");
+            setDeltaTone(cpuBadge, "wb-orion-delta-hot");
+        } else if (cpu >= 50) {
+            cpuBadge.setText("↗ 中载");
+            setDeltaTone(cpuBadge, "wb-orion-delta-warn");
+        } else {
+            cpuBadge.setText("↓ 正常");
+            setDeltaTone(cpuBadge, "wb-orion-delta-good");
+        }
         int peakMhz = s.peakCoreFreqMhz();
-        String cpuExtra = s.cores().size() + " 核";
-        if (peakMhz > 0) {
-            cpuExtra += String.format(" · 峰值 %.2f GHz", peakMhz / 1000.0);
-        }
-        if (!Double.isNaN(s.cpuTempC())) {
-            cpuExtra += String.format(" · %.1f°C", s.cpuTempC());
-        }
-        cpuSub.setText(cpuExtra);
+        String cpuMetaText = s.cores().size() + " 核"
+                + (peakMhz > 0 ? String.format(" · %.2f GHz", peakMhz / 1000.0) : "");
+        cpuSub.setText(cpuMetaText);
 
-        // 2. GPU
+        // 2. GPU 占用
         if (s.gpuPercent() >= 0) {
             gpuVal.setText(String.format("%.1f%%", s.gpuPercent()));
-            setMiniProgress(gpuMiniBar, s.gpuPercent() / 100.0);
         } else if (s.gpuMemBytes() > 0) {
             gpuVal.setText(String.format("%.0f MB", s.gpuMemBytes() / (1024.0 * 1024.0)));
-            setMiniProgress(gpuMiniBar, 0.35);
         } else {
             gpuVal.setText(s.platform().name().equals("HARMONY") ? "未开放" : "—");
-            setMiniProgress(gpuMiniBar, 0.0);
         }
         StringBuilder gSub = new StringBuilder();
-        if (s.gpuFreqMhz() > 0) {
-            gSub.append(s.gpuFreqMhz()).append(" MHz");
-        }
         if (s.gpuMemBytes() > 0) {
-            if (!gSub.isEmpty()) gSub.append(" · ");
             gSub.append(String.format("显存 %.2f GB", s.gpuMemBytes() / (1024.0 * 1024.0 * 1024.0)));
+        }
+        if (s.gpuFreqMhz() > 0) {
+            if (!gSub.isEmpty()) gSub.append(" · ");
+            gSub.append(s.gpuFreqMhz()).append(" MHz");
         }
         if (!Double.isNaN(s.gpuTempC())) {
             if (!gSub.isEmpty()) gSub.append(" · ");
             gSub.append(String.format("%.1f°C", s.gpuTempC()));
         }
         gpuSub.setText(gSub.isEmpty()
-                ? (s.platform().name().equals("HARMONY") ? "鸿蒙系统未开放 GPU 节点" : "受系统权限限制")
+                ? (s.platform().name().equals("HARMONY") ? "鸿蒙未开放 GPU 节点" : "受系统权限限制")
                 : gSub.toString());
 
-        // 3. Battery & Power
-        String battHeadline = s.batteryLevel() >= 0 ? s.batteryLevel() + "%" : "—";
-        if (!Double.isNaN(s.powerWatts())) {
-            battHeadline += String.format(" · %.1fW", s.powerWatts());
-        }
-        battVal.setText(battHeadline);
-        setMiniProgress(battMiniBar, s.batteryLevel() >= 0 ? s.batteryLevel() / 100.0 : 0.0);
-        StringBuilder bSub = new StringBuilder(s.chargeStateLabel());
-        if (!Double.isNaN(s.voltageV())) {
-            bSub.append(String.format(" · %.2fV", s.voltageV()));
-        }
-        if (!Double.isNaN(s.currentMa())) {
-            bSub.append(String.format(" · %.0fmA", Math.abs(s.currentMa())));
-        }
-        if (!Double.isNaN(s.batteryTempC())) {
-            bSub.append(String.format(" · %.1f°C", s.batteryTempC()));
-        }
-        battSub.setText(bSub.toString());
-
-        // 4. Memory & FPS
-        if (s.memTotalKb() > 0) {
-            memVal.setText(String.format("%.1f / %.1f GB", s.memUsedGb(), s.memTotalGb()));
-            setMiniProgress(memMiniBar, s.memUsagePercent() / 100.0);
+        // 3. 核心温度（附带电池温 + 内存用量，不丢任何信息）
+        if (!Double.isNaN(s.cpuTempC())) {
+            tempVal.setText(String.format("%.1f°C", s.cpuTempC()));
+        } else if (!Double.isNaN(s.batteryTempC())) {
+            tempVal.setText(String.format("%.1f°C", s.batteryTempC()));
         } else {
-            memVal.setText("—");
-            setMiniProgress(memMiniBar, 0.0);
+            tempVal.setText("—");
         }
-        StringBuilder mSub = new StringBuilder(String.format("占用 %.0f%%", s.memUsagePercent()));
+        StringBuilder tSub = new StringBuilder();
+        if (!Double.isNaN(s.batteryTempC())) {
+            tSub.append(String.format("电池 %.1f°C", s.batteryTempC()));
+        }
+        if (s.memTotalKb() > 0) {
+            if (!tSub.isEmpty()) tSub.append(" · ");
+            tSub.append(String.format("内存 %.1f/%.1f GB", s.memUsedGb(), s.memTotalGb()));
+        }
+        tempSub.setText(tSub.isEmpty() ? "热区传感器待就绪" : tSub.toString());
+
+        // 4. 快充功率 / 电池状态
+        String chargeState = s.chargeStateLabel() == null ? "" : s.chargeStateLabel();
+        boolean charging = chargeState.contains("充");
+        powerCaption.setText(charging ? "快充功率" : "电池与功耗");
+        if (!Double.isNaN(s.powerWatts()) && Math.abs(s.powerWatts()) >= 0.1) {
+            powerVal.setText(String.format("%.1f W", Math.abs(s.powerWatts())));
+        } else if (s.batteryLevel() >= 0) {
+            powerVal.setText(s.batteryLevel() + "%");
+        } else {
+            powerVal.setText("—");
+        }
+        StringBuilder pBadge = new StringBuilder();
+        pBadge.append(charging ? "⚡ " : "● ");
+        pBadge.append(chargeState.isEmpty() ? "供电" : chargeState);
+        if (s.batteryLevel() >= 0) {
+            pBadge.append(" ").append(s.batteryLevel()).append("%");
+        }
+        if (!Double.isNaN(s.voltageV())) {
+            pBadge.append(String.format(" · %.2fV", s.voltageV()));
+        }
+        powerBadge.setText(pBadge.toString());
+        setDeltaTone(powerBadge, charging
+                ? "wb-orion-delta-good"
+                : (s.batteryLevel() >= 0 && s.batteryLevel() <= 20
+                        ? "wb-orion-delta-hot" : "wb-orion-delta-neutral"));
+
+        // 5. 推送至 Orion 流光分层曲线图 + 右侧 FPS/刷新率锚点
         if (s.fps() >= 0) {
-            mSub.append(String.format(" · %.0f FPS", s.fps()));
+            heroChart.setRightBadgeText(String.format("%.0f FPS", s.fps()));
+        } else if (s.refreshRateHz() > 0) {
+            heroChart.setRightBadgeText(s.refreshRateHz() + " Hz");
         }
-        if (s.refreshRateHz() > 0) {
-            mSub.append(" · ").append(s.refreshRateHz()).append("Hz");
-        }
-        memSub.setText(mSub.toString());
+        double tempForChart = !Double.isNaN(s.cpuTempC()) ? s.cpuTempC() : s.batteryTempC();
+        heroChart.push(
+                s.gpuPercent() >= 0 ? s.gpuPercent() : Double.NaN,
+                cpu,
+                tempForChart);
 
-        loadChart.push(s.totalCpuPercent(), s.gpuPercent() >= 0 ? s.gpuPercent() : Double.NaN);
-        tempFpsChart.push(s.cpuTempC(), s.batteryTempC(), s.fps() >= 0 ? s.fps() : Double.NaN);
-
-        coreSectionHint.setText(s.cores().isEmpty()
-                ? "暂未读取到核心数据"
-                : "共 " + s.cores().size() + " 颗物理核心 · 实时频率与独立负载");
-        for (HardwareSnapshot.CoreStat c : s.cores()) {
-            CoreChip chip = coreChips.get(c.index());
-            if (chip == null) {
-                chip = createCoreChip(c.index());
-                coreChips.put(c.index(), chip);
-                coreGrid.getChildren().add(chip.root());
+        // 6. 无边框 4×2 CPU 全物理核心矩阵
+        int coreCount = s.cores().size();
+        coreTitle.setText(coreCount > 0 ? "CPU 全物理核心矩阵 (" + coreCount + " Cores)" : "CPU 全物理核心矩阵");
+        coreSectionHint.setText(coreCount > 0 ? "每核实时频率与独立负载" : "暂未读取到核心数据");
+        for (int idx = 0; idx < coreCount; idx++) {
+            HardwareSnapshot.CoreStat c = s.cores().get(idx);
+            CoreCell cell = coreCells.get(c.index());
+            if (cell == null) {
+                cell = createCoreCell(c.index());
+                coreCells.put(c.index(), cell);
+                coreGrid.add(cell.root(), idx % CORE_COLUMNS, idx / CORE_COLUMNS);
             }
-            chip.update(c);
+            cell.update(c);
         }
     }
 
-    private CoreChip createCoreChip(int index) {
-        Label idx = new Label("CORE " + index);
-        idx.getStyleClass().add("wb-kpi-caption");
+    private CoreCell createCoreCell(int index) {
+        Label name = new Label("CORE " + index);
+        name.getStyleClass().add("wb-orion-core-name");
+
         Label pct = new Label("0%");
+        pct.getStyleClass().add("wb-orion-core-pct");
+
         Region sp = new Region();
         HBox.setHgrow(sp, Priority.ALWAYS);
-        HBox top = new HBox(4, idx, sp, pct);
+        HBox top = new HBox(6, name, sp, pct);
         top.setAlignment(Pos.CENTER_LEFT);
 
+        DoubleProperty progress = new SimpleDoubleProperty(0.0);
         Region fill = new Region();
-        fill.setMinHeight(6.5);
-        fill.setPrefHeight(6.5);
-        fill.setMaxHeight(6.5);
-        fill.setPrefWidth(0);
-        fill.setMaxWidth(0);
+        fill.setMinHeight(6);
+        fill.setPrefHeight(6);
+        fill.setMaxHeight(6);
+        fill.setMinWidth(0);
 
         StackPane track = new StackPane(fill);
         track.setAlignment(Pos.CENTER_LEFT);
-        track.setMinSize(CORE_BAR_WIDTH, 6.5);
-        track.setPrefSize(CORE_BAR_WIDTH, 6.5);
-        track.setMaxSize(CORE_BAR_WIDTH, 6.5);
-        track.getStyleClass().add("wb-core-track");
+        track.setMinSize(0, 6);
+        track.setPrefSize(0, 6);
+        track.setMaxSize(Double.MAX_VALUE, 6);
+        track.getStyleClass().add("wb-orion-core-track");
+
+        // 响应式绑定进度条宽度到轨道实时宽度，永不溢出或消失
+        fill.prefWidthProperty().bind(track.widthProperty().multiply(progress));
+        fill.maxWidthProperty().bind(track.widthProperty().multiply(progress));
 
         Label freq = new Label("—");
         freq.getStyleClass().add("wb-mono-sub");
 
-        VBox box = new VBox(6, top, track, freq);
-        box.setPrefWidth(172);
-        box.getStyleClass().add("wb-core-card");
-        return new CoreChip(box, pct, fill, freq);
+        VBox box = new VBox(7, top, track, freq);
+        box.setMinWidth(0);
+        box.setMaxWidth(Double.MAX_VALUE);
+        return new CoreCell(box, pct, fill, progress, freq);
     }
 }
