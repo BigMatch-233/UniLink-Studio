@@ -29,7 +29,7 @@ import java.util.function.Supplier;
  *   <li>通过 {@code aa start -a EntryAbility -b <bundle> --ps unilinkAction startAudio --pi audioPort 19960} 拉起 UniLink 伴侣内录引擎
  *       （用户在投屏画面点击「允许」后手机自动将媒体音量置 0 静音，同时内录满音量数字流发往电脑）</li>
  *   <li>接收 ULKA v1 20B 握手头 + 带类型标签的 S16LE PCM 帧，低延迟实时播放，含积压自动追帧防音画脱节</li>
- *   <li>关闭时调用 {@code --ps unilinkAction restoreVolume --pi volumeLevel <n>} 自动恢复手机原音量并无残留退出后台任务</li>
+ *   <li>关闭时调用 {@code aa force-stop <bundle>} 立即停止伴侣内录并释放后台任务，绝不改动手机当前音量</li>
  * </ol>
  */
 public final class AudioSyncService implements AutoCloseable {
@@ -328,16 +328,16 @@ public final class AudioSyncService implements AutoCloseable {
         }
     }
 
-    /** 停止音频同步并恢复手机原音量。无重量级锁，幂等且不阻塞其他调用方。 */
+    /** 停止音频同步（不改动手机当前音量）。无重量级锁，幂等且不阻塞其他调用方。 */
     public void stop() {
         if (!running.get() && localPort < 0 && activeBundleName == null) {
             return;
         }
         stopInternal(true);
-        notifyStatus("🔇 已关闭声音同步并恢复手机音量");
+        notifyStatus("🔇 已关闭声音同步");
     }
 
-    private void stopInternal(boolean restorePhoneVolume) {
+    private void stopInternal(boolean stopCompanionProcess) {
         boolean wasRunning = running.getAndSet(false);
         streaming.set(false);
         notifyActive(false);
@@ -377,15 +377,13 @@ public final class AudioSyncService implements AutoCloseable {
             this.activeBundleName = null;
         }
 
-        // 优先恢复手机外放音量（超时收紧为 3s，避免离线断网时拖慢应用退出）
-        if (restorePhoneVolume && wasRunning && bundle != null && !bundle.isBlank()) {
+        // 停止伴侣内录进程并释放后台保活，但不修改手机当前媒体音量（退出时是多少就保持多少）
+        if (stopCompanionProcess && wasRunning && bundle != null && !bundle.isBlank()) {
             try {
-                int targetVol = config.restoreVolume();
-                hdc.shell(serial, "aa start -a EntryAbility -b " + bundle
-                        + " --ps unilinkAction restoreVolume --pi volumeLevel " + targetVol, 3);
-                log.info("restored phone media volume to {} via {}", targetVol, bundle);
+                hdc.shell(serial, "aa force-stop " + bundle, 3);
+                log.info("stopped companion audio capture {} without modifying phone volume", bundle);
             } catch (RuntimeException e) {
-                log.debug("restore phone volume failed: {}", e.toString());
+                log.debug("stop companion audio failed: {}", e.toString());
             }
         }
 

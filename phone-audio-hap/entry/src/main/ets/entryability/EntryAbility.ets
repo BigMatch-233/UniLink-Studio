@@ -13,6 +13,7 @@ import { VolumeController } from '../audio/VolumeController';
 const TAG: string = 'UniLinkCompanion';
 const DOMAIN: number = 0x0001;
 const ACTION_START_AUDIO: string = 'startAudio';
+const ACTION_STOP_AUDIO: string = 'stopAudio';
 const ACTION_RESTORE_VOLUME: string = 'restoreVolume';
 const DEFAULT_AUDIO_PORT: number = 19960;
 
@@ -80,6 +81,11 @@ export default class EntryAbility extends UIAbility {
 
   private dispatchWant(want: Want, coldStart: boolean): void {
     const action: string = this.readStringParam(want, 'unilinkAction');
+    if (action === ACTION_STOP_AUDIO) {
+      this.restoringAndExiting = true;
+      this.stopAudioOnly();
+      return;
+    }
     if (action === ACTION_RESTORE_VOLUME) {
       this.restoringAndExiting = true;
       const level: number = this.readIntParam(want, 'volumeLevel', -1);
@@ -108,6 +114,12 @@ export default class EntryAbility extends UIAbility {
     this.bgKeeper.acquire(this.context);
     const started: boolean = unilinkAudio.startStream(port);
     hilog.info(DOMAIN, TAG, 'startStream(port=%{public}d) -> %{public}s', port, String(started));
+  }
+
+  private async stopAudioOnly(): Promise<void> {
+    unilinkAudio.stopStream();
+    await this.bgKeeper.release(this.context);
+    this.terminateSelfSafely();
   }
 
   private async stopAudioAndRestore(level: number): Promise<void> {

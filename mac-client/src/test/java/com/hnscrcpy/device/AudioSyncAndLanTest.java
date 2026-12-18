@@ -26,7 +26,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class AudioSyncAndLanTest {
 
     @Test
-    @DisplayName("AudioSyncService establishes rport, receives PCM stream, and restores volume on stop")
+    @DisplayName("AudioSyncService establishes rport, receives PCM stream, and stops companion without changing phone volume")
     void audioSync_fullLifecycle(@TempDir Path dir) throws Exception {
         List<String> executed = new CopyOnWriteArrayList<>();
         AtomicInteger capturedLocalPort = new AtomicInteger(-1);
@@ -100,7 +100,8 @@ class AudioSyncAndLanTest {
         }
 
         assertThat(playedPcm.toByteArray()).containsExactly(0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0x01);
-        assertThat(executed).anyMatch(c -> c.contains("--ps unilinkAction restoreVolume --pi volumeLevel 6"));
+        assertThat(executed).anyMatch(c -> c.contains("aa force-stop com.unilink.companion"));
+        assertThat(executed).noneMatch(c -> c.contains("restoreVolume"));
     }
 
     @Test
